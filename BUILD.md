@@ -27,3 +27,15 @@ python tools/port_panel.py <源脚本.groovy> <面板类名> <输出.groovy>
 ```
 
 脚本版修了 bug 之后重跑一次即可，不需要手动同步。
+
+## 面板为什么各占一个包
+
+脚本原本各自独立，所以有几个辅助类在多个脚本里各有一份：`Pheno`、`PhenotypeSelector`、`SpatialGrid`。这些拷贝**已经各自演化过**（比如 Spatial Figures 的 `Pheno` 是 63 行，另外两处是 75 行），合并会悄悄改变某个面板的行为。
+
+所以每个面板放在自己的子包里，重复照旧。合并是另一件事，要逐个类比对之后再做。
+
+## 改代码改哪边
+
+`空间距离可视化QuPath/` 里的脚本是**源头**，改那边，然后重跑移植脚本。不要直接改 `src/main/groovy/` 下生成的面板，下次移植会被覆盖。
+
+脚本那边的 `tools/lint_closures.py` 继续照跑。

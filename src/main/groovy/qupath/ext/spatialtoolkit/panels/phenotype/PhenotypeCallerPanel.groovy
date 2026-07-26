@@ -1,0 +1,1045 @@
+package qupath.ext.spatialtoolkit.panels.phenotype
+
+/**
+ * Phenotype Caller for QuPath
+ *
+ * Turns per-cell marker intensities into phenotype classifications, one
+ * threshold per marker, with the histogram and the threshold visible while you
+ * set them.
+ *
+ * Two decisions shape this tool:
+ *
+ * Each marker is gated independently and the classification is assembled from
+ * whichever gates a cell passes. There is no list of allowed combinations to
+ * order, so a CD8+PD1+ cell can never be silently absorbed by a "CD8+" entry
+ * listed above it.
+ *
+ * The result is a QuPath composite class ("CD8: PD1"), not a flat name like
+ * "CD8+/PD1+". Composite classes are what QuPath itself and the other tools in
+ * this toolkit read, and QuPath derives the colour on its own.
+ *
+ * Otsu gives the starting threshold. It is shown on the histogram and can be
+ * overridden, because an automatic threshold you cannot see is a threshold you
+ * cannot check.
+ *
+ * Tested against QuPath 0.7.0.
+ */
+
+import javafx.application.Platform
+import javafx.geometry.Insets
+import javafx.geometry.Pos
+import javafx.scene.Scene
+import javafx.scene.chart.AreaChart
+import javafx.scene.chart.NumberAxis
+import javafx.scene.chart.XYChart
+import javafx.scene.control.Button
+import javafx.scene.control.CheckBox
+import javafx.scene.control.ComboBox
+import javafx.scene.control.Label
+import javafx.scene.control.ScrollPane
+import javafx.scene.control.Separator
+import javafx.scene.control.TableColumn
+import javafx.scene.control.TableView
+import javafx.scene.control.TextField
+import javafx.scene.control.cell.PropertyValueFactory
+import javafx.scene.layout.HBox
+import javafx.scene.layout.Priority
+import javafx.scene.layout.VBox
+import javafx.stage.Stage
+import javafx.stage.Window
+import java.awt.BasicStroke
+import java.awt.Graphics2D
+import java.awt.RenderingHints
+import java.awt.geom.Path2D
+import java.awt.image.BufferedImage
+import qupath.fx.dialogs.Dialogs
+import qupath.lib.display.settings.DisplaySettingUtils
+import qupath.lib.gui.viewer.OverlayOptions
+import qupath.lib.gui.viewer.overlays.AbstractOverlay
+import qupath.lib.images.ImageData
+import qupath.lib.objects.PathObject
+import qupath.lib.objects.classes.PathClass
+import qupath.lib.regions.ImageRegion
+import static qupath.lib.gui.scripting.QPEx.getCurrentViewer
+import static qupath.lib.gui.scripting.QPEx.getProject
+import static qupath.lib.gui.scripting.QPEx.getProjectEntry
+import static qupath.lib.gui.scripting.QPEx.getQuPath
+import qupath.lib.gui.QuPathGUI
+
+
+// ---------------------------------------------------------------------------
+// Thresholding
+// ---------------------------------------------------------------------------
+
+class Gate {
+
+    /**
+     * Otsu's threshold over a histogram of the values.
+     *
+     * Fluorescence intensities are heavily right-skewed: most cells sit in a
+     * narrow noise peak near zero and the positives trail off over a long tail.
+     * With linear bins spanning the full range, that noise peak collapses into
+     * the first few bins and the threshold can only land on a coarse grid, so
+     * this uses a generous bin count and optionally works on log1p values,
+     * where the two populations are closer to symmetric.
+     */
+    static double otsu(List<Double> values, boolean logScale, int nBins) {
+        if (values == null || values.isEmpty())
+            return Double.NaN
+        def vals = logScale ? values.collect { Math.log1p(Math.max(0d, it)) } : values
+        double lo = vals.min(), hi = vals.max()
+        if (!(hi > lo))
+            return Double.NaN
+
+        int[] hist = new int[nBins]
+        double scale = (nBins - 1) / (hi - lo)
+        for (double v : vals)
+            hist[(int) Math.round((v - lo) * scale)]++
+
+        long n = vals.size()
+        double total = 0
+        for (int i = 0; i < nBins; i++) total += (double) i * hist[i]
+
+        double sumB = 0
+        long wB = 0
+        double best = -1
+        int bestIdx = -1
+        for (int i = 0; i < nBins; i++) {
+            wB += hist[i]
+            if (wB == 0) continue
+            long wF = n - wB
+            if (wF == 0) break
+            sumB += (double) i * hist[i]
+            double mB = sumB / wB
+            double mF = (total - sumB) / wF
+            double between = (double) wB * (double) wF * (mB - mF) * (mB - mF)
+            if (between > best) {
+                best = between
+                bestIdx = i
+            }
+        }
+        if (bestIdx < 0)
+            return Double.NaN
+        double t = lo + bestIdx / scale
+        return logScale ? Math.expm1(t) : t
+    }
+
+    /**
+     * Histogram as [binCentre, count] pairs, ready to plot.
+     *
+     * On log scale the bin centres are returned as log1p values, i.e. in axis
+     * space rather than intensity space. Converting them back to intensity and
+     * plotting on a linear axis crushes the region that matters: for the CD8
+     * channel of a real image, 87% of cells sit in the leftmost 1.4% of the
+     * axis and a sensible threshold lands at 8.9%. In log space the same
+     * threshold sits at 30% and that dense region spans 6.7%, which is what
+     * makes the threshold line draggable at all.
+     *
+     * Use {@link #toAxis} and {@link #fromAxis} to move between the two spaces.
+     */
+    static List<double[]> histogram(List<Double> values, boolean logScale, int nBins) {
+        if (values == null || values.isEmpty())
+            return []
+        def vals = logScale ? values.collect { Math.log1p(Math.max(0d, it)) } : values
+        double lo = vals.min(), hi = vals.max()
+        if (!(hi > lo))
+            return []
+        int[] hist = new int[nBins]
+        double scale = (nBins - 1) / (hi - lo)
+        for (double v : vals)
+            hist[(int) Math.round((v - lo) * scale)]++
+        def out = []
+        for (int i = 0; i < nBins; i++)
+            out.add([lo + i / scale, (double) hist[i]] as double[])
+        return out
+    }
+
+    /** Intensity -> axis coordinate. */
+    static double toAxis(double intensity, boolean logScale) {
+        return logScale ? Math.log1p(Math.max(0d, intensity)) : intensity
+    }
+
+    /** Axis coordinate -> intensity. */
+    static double fromAxis(double axisValue, boolean logScale) {
+        return logScale ? Math.expm1(axisValue) : axisValue
+    }
+}
+
+class GateOverlay extends AbstractOverlay {
+
+    List<PathObject> passing = []
+    java.awt.Color color = new java.awt.Color(255, 230, 0)
+    double lineWidth = 1.5
+
+    GateOverlay(OverlayOptions options) {
+        super(options)
+        setOpacity(1.0)
+    }
+
+    @Override
+    void paintOverlay(Graphics2D g, ImageRegion region, double downsample,
+                      ImageData<BufferedImage> imageData, boolean paintCompletely) {
+        def cells = passing
+        if (cells.isEmpty())
+            return
+        // Constant on-screen thickness regardless of zoom
+        double stroke = Math.max(lineWidth * downsample, downsample * 0.5)
+        double pad = stroke * 2
+        double x0 = Double.NEGATIVE_INFINITY, y0 = Double.NEGATIVE_INFINITY
+        double x1 = Double.POSITIVE_INFINITY, y1 = Double.POSITIVE_INFINITY
+        if (region != null) {
+            x0 = region.getX() - pad; y0 = region.getY() - pad
+            x1 = region.getX() + region.getWidth() + pad
+            y1 = region.getY() + region.getHeight() + pad
+        }
+        Graphics2D g2d = (Graphics2D) g.create()
+        try {
+            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            setAlphaComposite(g2d)
+            g2d.setColor(color)
+            g2d.setStroke(new BasicStroke((float) stroke))
+            for (PathObject cell : cells) {
+                def roi = cell.getROI()
+                if (roi == null) continue
+                // Cull off-screen cells; a slide can hold tens of thousands
+                if (roi.getBoundsX() > x1 || roi.getBoundsX() + roi.getBoundsWidth() < x0) continue
+                if (roi.getBoundsY() > y1 || roi.getBoundsY() + roi.getBoundsHeight() < y0) continue
+                def shape = roi.getShape()
+                if (shape != null)
+                    g2d.draw(shape)
+            }
+        } finally {
+            g2d.dispose()
+        }
+    }
+}
+
+class MarkerRow {
+    private final javafx.beans.property.SimpleBooleanProperty use = new javafx.beans.property.SimpleBooleanProperty(true)
+    private final javafx.beans.property.SimpleStringProperty marker = new javafx.beans.property.SimpleStringProperty()
+    // The full channel name, kept because the short marker name cannot be
+    // mapped back to it reliably and switching compartment has to look up
+    // another measurement for the same channel.
+    private final javafx.beans.property.SimpleStringProperty channel = new javafx.beans.property.SimpleStringProperty()
+    private final javafx.beans.property.SimpleStringProperty compartment = new javafx.beans.property.SimpleStringProperty()
+    private final javafx.beans.property.SimpleStringProperty measurement = new javafx.beans.property.SimpleStringProperty()
+    private final javafx.beans.property.SimpleDoubleProperty threshold = new javafx.beans.property.SimpleDoubleProperty(Double.NaN)
+    private final javafx.beans.property.SimpleIntegerProperty positive = new javafx.beans.property.SimpleIntegerProperty(0)
+    private final javafx.beans.property.SimpleStringProperty percent = new javafx.beans.property.SimpleStringProperty('')
+
+    MarkerRow(String m, String ch, String comp, String meas) {
+        marker.set(m); channel.set(ch); compartment.set(comp); measurement.set(meas)
+    }
+
+    javafx.beans.property.SimpleBooleanProperty useProperty() { use }
+    javafx.beans.property.SimpleStringProperty markerProperty() { marker }
+    javafx.beans.property.SimpleStringProperty channelProperty() { channel }
+    javafx.beans.property.SimpleStringProperty compartmentProperty() { compartment }
+    javafx.beans.property.SimpleStringProperty measurementProperty() { measurement }
+    javafx.beans.property.SimpleDoubleProperty thresholdProperty() { threshold }
+    javafx.beans.property.SimpleIntegerProperty positiveProperty() { positive }
+    javafx.beans.property.SimpleStringProperty percentProperty() { percent }
+
+    boolean getUse() { use.get() }
+    String getMarker() { marker.get() }
+    String getChannel() { channel.get() }
+    String getCompartment() { compartment.get() }
+    String getMeasurement() { measurement.get() }
+    double getThreshold() { threshold.get() }
+    int getPositive() { positive.get() }
+    String getPercent() { percent.get() }
+    void setThreshold(double v) { threshold.set(v) }
+    void setPositive(int v) { positive.set(v) }
+    void setPercent(String v) { percent.set(v) }
+    void setMeasurement(String v) { measurement.set(v) }
+    void setCompartment(String v) { compartment.set(v) }
+}
+
+class PhenotypeCallerPanel {
+
+    private static final PANEL_TITLE = 'Phenotype caller'
+    private static final THRESHOLDS_PREFS = java.util.prefs.Preferences.userRoot().node('qupath.ia4u.spatial')
+    private static final THRESHOLDS_FILENAME = 'phenotype_thresholds.csv'
+    private static final DISPLAY_FLOOR_FRACTION = 0.65d
+    private static final CELL_COMPARTMENTS = ['Nucleus', 'Cytoplasm', 'Membrane', 'Cell']
+    private static final WHOLE_OBJECT = 'Whole object'
+
+    static void show(QuPathGUI gui) {
+        /**
+         * Outlines the cells that pass the current gate.
+         *
+         * Adjusting the channel display shows whether a threshold sits above the noise,
+         * but not which cells it actually selects -- the threshold is on a cell mean
+         * while the display is per pixel, so a cell whose mean sits on the threshold
+         * has roughly half its pixels blacked out. Outlining the passing cells answers
+         * the other half of the question.
+         *
+         * Classifications are deliberately not touched: nothing should alter the user's
+         * data before they press Apply.
+         */
+
+        /** One marker's gate: which measurement, what threshold, is it in use. */
+
+        // ---------------------------------------------------------------------------
+        // Discovering markers and measurements
+        // ---------------------------------------------------------------------------
+
+        /** Strip a channel suffix so "CD8 (Opal 540)" reads as "CD8". */
+        def shortMarker = { String channel ->
+            channel?.replaceAll(/\s*\(\s*Opal\s*\d+\s*\)\s*$/, '')?.trim()
+        }
+
+        /**
+         * Which compartment a measurement belongs to, from its name.
+         *
+         * Read from the name rather than the objects because the name is what the gate
+         * has to address, and because the same image can hold measurements made at
+         * different times under different conventions. Three turn up:
+         *
+         *   "Nucleus: CD8 (Opal 540): Mean"   QuPath 0.6+, compartment first
+         *   "CD8 (Opal 540): Nucleus: Mean"   the legacy order, still selectable
+         *   "CD8 (Opal 540): Mean"            no compartment, i.e. the whole object
+         */
+        def compartmentOf = { String measurement ->
+            if (measurement == null)
+                return WHOLE_OBJECT
+            String lower = measurement.toLowerCase()
+            def hit = CELL_COMPARTMENTS.find { lower.startsWith(it.toLowerCase() + ':') }
+            if (hit != null)
+                return hit
+            hit = CELL_COMPARTMENTS.find { lower.contains(': ' + it.toLowerCase() + ':') }
+            return hit ?: WHOLE_OBJECT
+        }
+
+        // ---------------------------------------------------------------------------
+        // Entry checks
+        // ---------------------------------------------------------------------------
+
+        def qupath = gui
+        def viewer = getCurrentViewer()
+        if (viewer == null || viewer.getImageData() == null) {
+            Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image before running this script.')
+            return
+        }
+        def detections = viewer.getHierarchy().getDetectionObjects()
+        if (detections.isEmpty()) {
+            Dialogs.showErrorMessage(PANEL_TITLE, 'No detections found. Run cell detection first.')
+            return
+        }
+
+        // Channels of the image give the marker names
+        def server = viewer.getImageData().getServer()
+        def channels = (0..<server.nChannels()).collect { server.getChannel(it).getName() }
+
+        // Collect every measurement name present, from a sample of cells
+        def allMeasurements = new TreeSet<String>()
+        int scanned = 0
+        for (PathObject det : detections) {
+            allMeasurements.addAll(det.getMeasurementList().getNames())
+            if (++scanned >= 200) break
+        }
+
+        // A measurement counts as an intensity if it names one of the image channels.
+        // Matching on a compartment prefix instead would miss cells that came from
+        // segmentation rather than QuPath's own cell detection: those are plain
+        // detections with no nucleus, and QuPath then names their measurements
+        // "CD8 (Opal 540): Mean" with no "Cell:" in front.
+        def intensityMeasurements = allMeasurements.findAll { m ->
+            channels.any { ch -> ch && m.contains(ch) }
+        }.toList().sort()
+
+        if (intensityMeasurements.isEmpty()) {
+            Dialogs.showErrorMessage(PANEL_TITLE,
+                    'The cells carry no intensity measurements.\n\n' +
+                            'Cellpose and other segmentation tools produce outlines only. Add the\n' +
+                            'intensities first — the Cellpose Bridge can do it with "Measure\n' +
+                            'intensities after segmenting", or use Analyze -> Cell detection.')
+            return
+        }
+
+        // Only compartments that are really present are offered. Listing all four
+        // regardless would let a user gate on a cytoplasm that was never measured, and
+        // every cell would come back negative with nothing to explain why.
+        def compartmentsPresent = CELL_COMPARTMENTS.findAll { c ->
+            intensityMeasurements.any { compartmentOf(it) == c }
+        }
+        if (intensityMeasurements.any { compartmentOf(it) == WHOLE_OBJECT })
+            compartmentsPresent.add(WHOLE_OBJECT)
+
+        // Whole cell is the neutral default: it is what this panel has always gated on,
+        // and it is the compartment that behaves sensibly for a marker whose location
+        // the user has not thought about yet.
+        def defaultCompartment = [WHOLE_OBJECT, 'Cell', 'Nucleus', 'Cytoplasm', 'Membrane']
+                .find { compartmentsPresent.contains(it) } ?: WHOLE_OBJECT
+
+        def state = [rows: [], values: [:], savedDisplay: null, overlay: null]
+
+        // ---------------------------------------------------------------------------
+        // UI
+        // ---------------------------------------------------------------------------
+
+        Platform.runLater {
+
+            for (Window w : new ArrayList<Window>(Window.getWindows()))
+                if (w instanceof Stage && PANEL_TITLE == ((Stage) w).getTitle())
+                    ((Stage) w).close()
+
+            def cbLog = new CheckBox('Log scale')
+            cbLog.setSelected(true)
+            def cbLog2 = cbLog
+
+            def table = new TableView<MarkerRow>()
+            table.setEditable(true)
+            table.setPrefHeight(240)
+
+            def colUse = new TableColumn<MarkerRow, Boolean>('Use')
+            colUse.setCellValueFactory({ c -> c.getValue().useProperty() })
+            colUse.setCellFactory(javafx.scene.control.cell.CheckBoxTableCell.forTableColumn(colUse))
+            colUse.setEditable(true)
+            colUse.setPrefWidth(45)
+
+            def colMarker = new TableColumn<MarkerRow, String>('Marker')
+            colMarker.setCellValueFactory({ c -> c.getValue().markerProperty() })
+            colMarker.setPrefWidth(110)
+
+            // Editable per marker rather than one setting for the whole panel: which
+            // compartment a marker lives in is a property of the marker, so a panel
+            // mixing nuclear FoxP3 with membranous CD8 needs both at once.
+            def colComp = new TableColumn<MarkerRow, String>('Compartment')
+            colComp.setCellValueFactory({ c -> c.getValue().compartmentProperty() })
+            colComp.setCellFactory(javafx.scene.control.cell.ComboBoxTableCell.forTableColumn(
+                    javafx.collections.FXCollections.observableArrayList(compartmentsPresent)))
+            colComp.setEditable(true)
+            colComp.setPrefWidth(105)
+
+            def colMeas = new TableColumn<MarkerRow, String>('Measurement')
+            colMeas.setCellValueFactory({ c -> c.getValue().measurementProperty() })
+            colMeas.setPrefWidth(260)
+
+            def colThr = new TableColumn<MarkerRow, Number>('Threshold')
+            colThr.setCellValueFactory({ c -> c.getValue().thresholdProperty() })
+            colThr.setPrefWidth(100)
+
+            def colPos = new TableColumn<MarkerRow, Number>('Positive')
+            colPos.setCellValueFactory({ c -> c.getValue().positiveProperty() })
+            colPos.setPrefWidth(80)
+
+            def colPct = new TableColumn<MarkerRow, String>('%')
+            colPct.setCellValueFactory({ c -> c.getValue().percentProperty() })
+            colPct.setPrefWidth(70)
+
+            table.getColumns().addAll(colUse, colMarker, colComp, colMeas, colThr, colPos, colPct)
+
+            /**
+             * The mean measurement for one channel in one compartment, or null.
+             *
+             * A mean is what a gate wants: the threshold is compared against a single
+             * number per cell, and a max or a standard deviation makes a poor gate.
+             */
+            def measurementFor = { String channel, String compartment ->
+                def hits = intensityMeasurements.findAll {
+                    it.contains(channel) && compartmentOf(it) == compartment
+                }
+                if (hits.isEmpty())
+                    return null
+                def meanOnly = hits.findAll { it ==~ /(?i).*[:\s]mean\s*$/ }
+                if (meanOnly.isEmpty())
+                    meanOnly = hits.findAll { it.toLowerCase().contains('mean') }
+                return meanOnly ? meanOnly[0] : hits[0]
+            }
+
+            /** The compartments in which a given channel was actually measured. */
+            def compartmentsForChannel = { String channel ->
+                return compartmentsPresent.findAll { measurementFor(channel, it) != null }
+            }
+
+            def rows = javafx.collections.FXCollections.observableArrayList()
+            channels.each { ch ->
+                def name = shortMarker(ch)
+                // DAPI and autofluorescence are not phenotype markers
+                if (name ==~ /(?i)(dapi|autofluorescence|af)/)
+                    return
+                def available = compartmentsForChannel(ch)
+                if (available.isEmpty())
+                    return
+                // Fall back to a compartment this channel really has, so a channel
+                // measured differently from the rest still gets a usable row
+                def comp = available.contains(defaultCompartment) ? defaultCompartment : available[0]
+                rows.add(new MarkerRow(name, ch, comp, measurementFor(ch, comp)))
+            }
+            table.setItems(rows)
+            state.rows = rows
+
+            // Cache the values once per measurement, they do not change while the panel is open
+            def valuesFor = { String meas ->
+                if (state.values.containsKey(meas))
+                    return state.values[meas]
+                def list = new ArrayList<Double>(detections.size())
+                for (PathObject det : detections) {
+                    double v = det.getMeasurementList().getOrDefault(meas, Double.NaN)
+                    if (!Double.isNaN(v))
+                        list.add(v)
+                }
+                state.values[meas] = list
+                return list
+            }
+
+            // ---- linking the threshold to the image ------------------------------
+            // Deciding whether a threshold is sensible is much easier on the image than
+            // on the histogram: light up DAPI and the marker, push the display minimum
+            // up to the threshold, and anything below it goes black.
+            // Two independent things, so two switches. Adjusting the channel display
+            // and outlining the passing cells answer different questions and the user
+            // may want either without the other -- and QuPath's own "Show detections"
+            // does not reach a custom overlay, so the outlines need their own toggle.
+            def cbAdjustDisplay = new CheckBox('Adjust image to threshold')
+            cbAdjustDisplay.setSelected(true)
+            def cbOutline = new CheckBox('Outline positive cells')
+            cbOutline.setSelected(true)
+
+            def gateOverlay = new GateOverlay(viewer.getOverlayOptions())
+            state.overlay = gateOverlay
+
+            // Remove a layer left by a previous run, so repeats do not stack
+            viewer.getCustomOverlayLayers().removeIf(
+                    { o -> 'GateOverlay' == o.getClass().getSimpleName() } as java.util.function.Predicate)
+            viewer.getCustomOverlayLayers().add(gateOverlay)
+
+            /**
+             * The display entry for a channel index.
+             *
+             * Matching on the display name does not work: ImageDisplay appends a
+             * channel marker, so a channel the server calls "PDL1 (Opal 520)" is shown
+             * as "PDL1 (Opal 520) (C1)" and a string comparison never matches. The
+             * channel index is unambiguous, with the original name as a fallback for
+             * display types that do not carry one.
+             */
+            def channelFor = { display, int index, String channelName ->
+                def available = display?.availableChannels()
+                if (available == null)
+                    return null
+                def byIndex = available.find { ch ->
+                    try {
+                        return ch.hasProperty('channel') || ch.metaClass.respondsTo(ch, 'getChannel') ?
+                                ch.getChannel() == index : false
+                    } catch (Exception ignored) {
+                        return false
+                    }
+                }
+                if (byIndex != null)
+                    return byIndex
+                return available.find { ch ->
+                    try {
+                        if (ch.metaClass.respondsTo(ch, 'getOriginalChannelName'))
+                            return ch.getOriginalChannelName() == channelName
+                    } catch (Exception ignored) {
+                    }
+                    // last resort: the display name starts with the server's name
+                    return ch.getName() == channelName || ch.getName()?.startsWith(channelName + ' ')
+                }
+            }
+
+            /** Snapshot the user's display once, before anything is changed. */
+            def rememberDisplay = {
+                if (state.savedDisplay != null)
+                    return
+                def display = getCurrentViewer()?.getImageDisplay()
+                if (display != null)
+                    state.savedDisplay = DisplaySettingUtils.displayToSettings(display, 'phenotype-caller-backup')
+            }
+
+            /** Put the display back exactly as it was. */
+            def restoreDisplay = {
+                def display = getCurrentViewer()?.getImageDisplay()
+                if (display != null && state.savedDisplay != null)
+                    DisplaySettingUtils.applySettingsToDisplay(display, state.savedDisplay)
+                state.savedDisplay = null
+                getCurrentViewer()?.repaintEntireImage()
+            }
+
+            // A repaint is expensive, so while one is pending further drags are folded
+            // into it rather than queued behind it.
+            def repaintPending = [value: false]
+            def requestRepaint = {
+                if (repaintPending.value)
+                    return
+                repaintPending.value = true
+                Platform.runLater {
+                    repaintPending.value = false
+                    getCurrentViewer()?.repaintEntireImage()
+                }
+            }
+
+            def applyPreview = { MarkerRow row ->
+                if (row == null)
+                    return
+                def v = getCurrentViewer()
+                def display = v?.getImageDisplay()
+                if (display == null)
+                    return
+
+                double t = row.getThreshold()
+
+                // Part one: light up only DAPI and the marker, and push the display
+                // floor to the threshold so weaker signal goes black.
+                if (cbAdjustDisplay.isSelected()) {
+                    rememberDisplay()
+                    int markerIdx = channels.findIndexOf { shortMarker(it) == row.getMarker() }
+                    int dapiIdx = channels.findIndexOf { it ==~ /(?i).*dapi.*/ }
+                    def markerInfo = markerIdx < 0 ? null : channelFor(display, markerIdx, channels[markerIdx])
+                    def dapiInfo = dapiIdx < 0 ? null : channelFor(display, dapiIdx, channels[dapiIdx])
+                    display.availableChannels().each { ch ->
+                        display.setChannelSelected(ch, ch.is(markerInfo) || ch.is(dapiInfo))
+                    }
+                    if (markerInfo != null && !Double.isNaN(t)) {
+                        // Floor a little below the threshold, so the margin just under
+                        // the line stays visible and the cut can be judged. The outlines
+                        // still mark cells above the full threshold, so a well-placed
+                        // threshold shows outlined cells clearly brighter than the dim,
+                        // un-outlined signal left showing beneath them.
+                        float lo = (float) (t * DISPLAY_FLOOR_FRACTION)
+                        float hi = markerInfo.getMaxDisplay()
+                        if (!(hi > lo))
+                            hi = (float) (lo + Math.max(Math.abs(lo) * 0.01d, 1e-3d))
+                        display.setMinMaxDisplay(markerInfo, lo, hi)
+                    }
+                }
+
+                // Part two: outline the cells the gate actually selects.
+                if (cbOutline.isSelected() && !Double.isNaN(t)) {
+                    def meas = row.getMeasurement()
+                    gateOverlay.passing = detections.findAll {
+                        double v2 = it.getMeasurementList().getOrDefault(meas, Double.NaN)
+                        !Double.isNaN(v2) && v2 > t
+                    }
+                } else {
+                    gateOverlay.passing = []
+                }
+                requestRepaint()
+            }
+
+            cbAdjustDisplay.selectedProperty().addListener({ o, ov, nv ->
+                if (nv)
+                    applyPreview(table.getSelectionModel().getSelectedItem())
+                else
+                    restoreDisplay()          // put the user's channels back
+            })
+
+            cbOutline.selectedProperty().addListener({ o, ov, nv ->
+                if (nv)
+                    applyPreview(table.getSelectionModel().getSelectedItem())
+                else {
+                    gateOverlay.passing = []  // drop the outlines, leave the display alone
+                    requestRepaint()
+                }
+            })
+
+            // ---- chart ----------------------------------------------------------
+            def xAxis = new NumberAxis()
+            xAxis.setLabel('Intensity')
+            def yAxis = new NumberAxis()
+            yAxis.setLabel('Cell count')
+            def chart = new AreaChart<Number, Number>(xAxis, yAxis)
+            chart.setCreateSymbols(false)
+            chart.setAnimated(false)
+            chart.setLegendVisible(true)
+            chart.setPrefHeight(300)
+
+            def labelStatus = new Label('Select a marker row to see its histogram.')
+            labelStatus.setWrapText(true)
+
+            def fieldThreshold = new TextField()
+            fieldThreshold.setPrefWidth(110)
+            def btnOtsu = new Button('Otsu')
+            def btnApplyThr = new Button('Set')
+
+            def countPositive = { MarkerRow row ->
+                def vals = valuesFor(row.getMeasurement())
+                double t = row.getThreshold()
+                if (Double.isNaN(t))
+                    return 0
+                return vals.count { it > t }
+            }
+
+            def refreshRow = { MarkerRow row ->
+                int pos = countPositive(row)
+                row.setPositive(pos)
+                row.setPercent(String.format('%.1f%%', 100.0 * pos / Math.max(detections.size(), 1)))
+                table.refresh()
+            }
+
+            def drawChart = { MarkerRow row ->
+                chart.getData().clear()
+                if (row == null)
+                    return
+                def vals = valuesFor(row.getMeasurement())
+                if (vals.isEmpty()) {
+                    labelStatus.setText("No values found for ${row.getMeasurement()}")
+                    return
+                }
+                boolean log = cbLog2.isSelected()
+                def hist = Gate.histogram(vals, log, 128)
+                def s = new XYChart.Series<Number, Number>()
+                s.setName("${row.getMarker()}  (n=${vals.size()})")
+                hist.each { h -> s.getData().add(new XYChart.Data<Number, Number>((Number) h[0], (Number) h[1])) }
+                chart.getData().add(s)
+                xAxis.setLabel(log ? 'Intensity (log scale)' : 'Intensity')
+
+                double t = row.getThreshold()
+                if (!Double.isNaN(t)) {
+                    double maxCount = hist.collect { it[1] }.max() ?: 1d
+                    // Bin centres are in axis space, so the line has to be too
+                    double tAxis = Gate.toAxis(t, log)
+                    def line = new XYChart.Series<Number, Number>()
+                    line.setName(String.format('threshold = %.4f  (drag me)', t))
+                    line.getData().add(new XYChart.Data<Number, Number>((Number) tAxis, (Number) 0d))
+                    line.getData().add(new XYChart.Data<Number, Number>((Number) tAxis, (Number) maxCount))
+                    chart.getData().add(line)
+                }
+                def sorted = vals.sort(false)
+                labelStatus.setText(String.format(
+                        '%s   n=%d   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %d (%s)',
+                        row.getMarker(), vals.size(), sorted[0], sorted[(int) (sorted.size() / 2)],
+                        sorted[(int) Math.min(sorted.size() - 1, sorted.size() * 0.99)], sorted[-1],
+                        row.getPositive(), row.getPercent()))
+            }
+
+            def selected = { table.getSelectionModel().getSelectedItem() }
+
+            table.getSelectionModel().selectedItemProperty().addListener({ o, ov, nv ->
+                if (nv != null) {
+                    fieldThreshold.setText(Double.isNaN(nv.getThreshold()) ? '' : String.format('%.4f', nv.getThreshold()))
+                    drawChart(nv)
+                    applyPreview(nv)
+                }
+            })
+
+            // ---- dragging the threshold line ------------------------------------
+            // The line is the fastest way to explore a threshold, so it is draggable;
+            // the grab only starts near it, otherwise a stray click in the plot would
+            // jump the threshold somewhere arbitrary.
+            def dragging = [value: false]
+
+            def axisValueAt = { double sceneX, double sceneY ->
+                def local = xAxis.sceneToLocal(sceneX, sceneY)
+                return ((Number) xAxis.getValueForDisplay(local.getX())).doubleValue()
+            }
+
+            def setThresholdFromAxis = { MarkerRow row, double axisValue ->
+                double t = Gate.fromAxis(axisValue, cbLog2.isSelected())
+                def vals = valuesFor(row.getMeasurement())
+                double lo = vals.min(), hi = vals.max()
+                t = Math.max(lo, Math.min(hi, t))
+                row.setThreshold(t)
+                fieldThreshold.setText(String.format('%.4f', t))
+                refreshRow(row)
+                drawChart(row)
+                applyPreview(row)
+            }
+
+            chart.setOnMousePressed({ e ->
+                def row = table.getSelectionModel().getSelectedItem()
+                if (row == null || Double.isNaN(row.getThreshold()))
+                    return
+                double lineX = xAxis.getDisplayPosition(Gate.toAxis(row.getThreshold(), cbLog2.isSelected()))
+                double mouseX = xAxis.sceneToLocal(e.getSceneX(), e.getSceneY()).getX()
+                dragging.value = Math.abs(mouseX - lineX) <= 8
+            })
+
+            chart.setOnMouseDragged({ e ->
+                if (!dragging.value)
+                    return
+                def row = table.getSelectionModel().getSelectedItem()
+                if (row != null)
+                    setThresholdFromAxis(row, axisValueAt(e.getSceneX(), e.getSceneY()))
+            })
+
+            chart.setOnMouseReleased({ e -> dragging.value = false })
+
+            btnOtsu.setOnAction({ e ->
+                def row = selected()
+                if (row == null) return
+                double t = Gate.otsu(valuesFor(row.getMeasurement()), cbLog2.isSelected(), 512)
+                if (Double.isNaN(t)) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Otsu could not find a split for this marker.')
+                    return
+                }
+                row.setThreshold(t)
+                fieldThreshold.setText(String.format('%.4f', t))
+                refreshRow(row)
+                drawChart(row)
+                applyPreview(row)
+            })
+
+            btnApplyThr.setOnAction({ e ->
+                def row = selected()
+                if (row == null) return
+                try {
+                    double t = Double.parseDouble(fieldThreshold.getText().trim())
+                    row.setThreshold(t)
+                    refreshRow(row)
+                    drawChart(row)
+                    applyPreview(row)
+                } catch (NumberFormatException ignored) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Enter a number for the threshold.')
+                }
+            })
+
+            // ---- switching compartment ------------------------------------------
+            // A threshold set on one compartment means nothing on another: for the same
+            // marker, nuclear and membrane means differ by far more than the gap
+            // between positive and negative, so carrying the number across would
+            // quietly reclassify everything. Otsu is re-derived instead, which puts the
+            // gate somewhere defensible and leaves it visible on the histogram.
+            def compartmentGuard = [busy: false]
+
+            def applyCompartment = { MarkerRow row, String previous ->
+                if (row == null || compartmentGuard.busy)
+                    return
+                def meas = measurementFor(row.getChannel(), row.getCompartment())
+                if (meas == null) {
+                    // Offered because some other channel has it, but not measured for
+                    // this one; revert rather than leave the row pointing at nothing.
+                    String wanted = row.getCompartment()
+                    compartmentGuard.busy = true
+                    try {
+                        row.setCompartment(previous)
+                    } finally {
+                        compartmentGuard.busy = false
+                    }
+                    // The change arrives from the combo box's own edit-commit event,
+                    // which has not finished with the cell yet. Refreshing the table
+                    // rebuilds cells underneath it, and a modal dialog runs a nested
+                    // event loop before it returns, so both wait until the commit is
+                    // over.
+                    Platform.runLater {
+                        table.refresh()
+                        Dialogs.showErrorMessage(PANEL_TITLE,
+                                "${row.getMarker()} has no ${wanted} measurement.\n\n" +
+                                        'Measure that compartment first — the Cellpose Bridge does it when\n' +
+                                        'the cytoplasm expansion is greater than 0.')
+                    }
+                    return
+                }
+                row.setMeasurement(meas)
+                double t = Gate.otsu(valuesFor(meas), cbLog2.isSelected(), 512)
+                row.setThreshold(t)
+                refreshRow(row)
+                if (row.is(table.getSelectionModel().getSelectedItem())) {
+                    fieldThreshold.setText(Double.isNaN(t) ? '' : String.format('%.4f', t))
+                    drawChart(row)
+                    applyPreview(row)
+                }
+                table.refresh()
+            }
+
+            rows.each { row ->
+                row.compartmentProperty().addListener({ o, ov, nv -> applyCompartment(row, (String) ov) })
+            }
+
+            def comboAllComp = new ComboBox<String>()
+            comboAllComp.getItems().addAll(compartmentsPresent)
+            comboAllComp.getSelectionModel().select(defaultCompartment)
+            def btnAllComp = new Button('Set all markers to')
+            btnAllComp.setOnAction({ e ->
+                String c = comboAllComp.getValue()
+                if (c == null)
+                    return
+                def skipped = []
+                rows.each { row ->
+                    if (measurementFor(row.getChannel(), c) == null)
+                        skipped.add(row.getMarker())
+                    else
+                        row.setCompartment(c)
+                }
+                if (!skipped.isEmpty())
+                    Dialogs.showInfoNotification(PANEL_TITLE,
+                            "Left unchanged, no ${c} measurement: ${skipped.join(', ')}")
+            })
+
+            def btnOtsuAll = new Button('Otsu for all markers')
+            btnOtsuAll.setOnAction({ e ->
+                rows.each { row ->
+                    double t = Gate.otsu(valuesFor(row.getMeasurement()), cbLog2.isSelected(), 512)
+                    if (!Double.isNaN(t)) {
+                        row.setThreshold(t)
+                        refreshRow(row)
+                    }
+                }
+                if (selected() != null) {
+                    fieldThreshold.setText(String.format('%.4f', selected().getThreshold()))
+                    drawChart(selected())
+                    applyPreview(selected())
+                }
+            })
+
+            cbLog2.selectedProperty().addListener({ o, ov, nv -> drawChart(selected()) })
+
+            // ---- apply ----------------------------------------------------------
+
+            def fieldNegative = new TextField('')
+            fieldNegative.setPromptText('optional class for cells with no positive marker')
+            fieldNegative.setPrefWidth(260)
+
+            def labelPreview = new Label('')
+            labelPreview.setWrapText(true)
+
+            def buildClasses = {
+                def active = rows.findAll { it.getUse() && !Double.isNaN(it.getThreshold()) }
+                if (active.isEmpty())
+                    return null
+                def counts = new TreeMap<String, Integer>()
+                def assignment = new HashMap<PathObject, PathClass>()
+                String negName = fieldNegative.getText()?.trim()
+                for (PathObject det : detections) {
+                    def ml = det.getMeasurementList()
+                    def positives = []
+                    for (MarkerRow row : active) {
+                        double v = ml.getOrDefault(row.getMeasurement(), Double.NaN)
+                        if (!Double.isNaN(v) && v > row.getThreshold())
+                            positives.add(row.getMarker())
+                    }
+                    PathClass pc
+                    if (positives.isEmpty())
+                        pc = negName ? PathClass.fromString(negName) : null
+                    else
+                        pc = PathClass.fromCollection(positives)
+                    assignment.put(det, pc)
+                    def key = pc == null ? '(unclassified)' : pc.toString()
+                    counts[key] = (counts[key] ?: 0) + 1
+                }
+                return [assignment: assignment, counts: counts]
+            }
+
+            def btnPreview = new Button('Preview counts')
+            btnPreview.setOnAction({ e ->
+                def r = buildClasses()
+                if (r == null) {
+                    labelPreview.setText('Set a threshold for at least one marker first.')
+                    return
+                }
+                def lines = r.counts.sort { -it.value }.collect { k, v ->
+                    String.format('%s: %d (%.1f%%)', k, v, 100.0 * v / detections.size())
+                }
+                labelPreview.setText('Would assign — ' + lines.take(14).join('   ') +
+                        (lines.size() > 14 ? "   … and ${lines.size() - 14} more" : ''))
+            })
+
+            def thresholdsCsvText = {
+                def sb = new StringBuilder('marker,compartment,measurement,threshold,log_scale,positive,total\n')
+                rows.each { row ->
+                    sb.append('"').append(row.getMarker()).append('","')
+                            .append(row.getCompartment()).append('","')
+                            .append(row.getMeasurement()).append('",')
+                            .append(Double.isNaN(row.getThreshold()) ? '' : String.format('%.6f', row.getThreshold()))
+                            .append(',').append(cbLog2.isSelected())
+                            .append(',').append(row.getPositive())
+                            .append(',').append(detections.size()).append('\n')
+                }
+                return sb.toString()
+            }
+            /** Prefer the open image's project entry folder; fall back to the project directory. */
+            def defaultThresholdsFile = {
+                try {
+                    def entry = getProjectEntry()
+                    def entryPath = entry?.getEntryPath()
+                    if (entryPath != null)
+                        return entryPath.resolve(THRESHOLDS_FILENAME).toFile()
+                } catch (Throwable ignored) { }
+                try {
+                    def project = getProject()
+                    def projFile = project?.getPath()?.toFile()
+                    if (projFile != null) {
+                        def parent = projFile.isFile() ? projFile.getParentFile() : projFile
+                        if (parent != null)
+                            return new File(parent, THRESHOLDS_FILENAME)
+                    }
+                } catch (Throwable ignored) { }
+                return null
+            }
+            def autoSaveThresholds = {
+                def file = defaultThresholdsFile()
+                if (file == null) return null
+                file.getParentFile()?.mkdirs()
+                file.setText(thresholdsCsvText(), 'UTF-8')
+                THRESHOLDS_PREFS.put('phenotype_thresholds', file.getAbsolutePath())
+                return file
+            }
+
+            def btnApply = new Button('Apply classifications')
+            btnApply.setOnAction({ e ->
+                def r = buildClasses()
+                if (r == null) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Set a threshold for at least one marker first.')
+                    return
+                }
+                r.assignment.each { det, pc -> det.setPathClass(pc) }
+                def hierarchy = getCurrentViewer().getImageData().getHierarchy()
+                hierarchy.fireObjectClassificationsChangedEvent(hierarchy, new ArrayList<>(r.assignment.keySet()))
+                getCurrentViewer().repaintEntireImage()
+                def saved = autoSaveThresholds()
+                def extra = saved != null
+                        ? " Thresholds auto-saved for Spatial Figures (${saved.getName()})."
+                        : ' Open a project image so thresholds can be auto-saved for Spatial Figures.'
+                Dialogs.showInfoNotification(PANEL_TITLE,
+                        "Classified ${r.assignment.size()} cells into ${r.counts.size()} classes.${extra}")
+            })
+
+            // ---- layout ---------------------------------------------------------
+
+            def thrBox = new HBox(6, new Label('Threshold:'), fieldThreshold, btnApplyThr, btnOtsu,
+                    new Separator(javafx.geometry.Orientation.VERTICAL), btnOtsuAll, cbLog2,
+                    new Separator(javafx.geometry.Orientation.VERTICAL), cbAdjustDisplay, cbOutline)
+            thrBox.setAlignment(Pos.CENTER_LEFT)
+
+            def compBox = new HBox(6, btnAllComp, comboAllComp,
+                    new Label('Or set it per marker in the Compartment column.'))
+            compBox.setAlignment(Pos.CENTER_LEFT)
+
+            def negBox = new HBox(6, new Label('Negative class:'), fieldNegative)
+            negBox.setAlignment(Pos.CENTER_LEFT)
+
+            def actions = new HBox(8, btnPreview, btnApply)
+            actions.setAlignment(Pos.CENTER_LEFT)
+
+            def root = new VBox(10)
+            root.setPadding(new Insets(12))
+            root.getChildren().addAll(
+                    new Label("${detections.size()} cells   ·   ${rows.size()} markers detected from the image channels" +
+                            "   ·   compartments available: ${compartmentsPresent.join(', ')}"),
+                    table,
+                    compBox,
+                    thrBox,
+                    chart,
+                    new Label('Drag the threshold line on the chart. With Preview on image ticked, ' +
+                            'only DAPI and this marker are shown, everything below the threshold is ' +
+                            'blacked out, and passing cells are outlined.'),
+                    labelStatus,
+                    new Separator(),
+                    negBox,
+                    actions,
+                    labelPreview
+            )
+            VBox.setVgrow(chart, Priority.ALWAYS)
+
+            def scroll = new ScrollPane(root)
+            scroll.setFitToWidth(true)
+
+            def stage = new Stage()
+            stage.setTitle(PANEL_TITLE)
+            stage.initOwner(qupath.getStage())
+            stage.setScene(new Scene(scroll, 900, 940))
+            // Leave the image exactly as it was found
+            stage.setOnHidden({ e ->
+                qupath.getViewerManager().getAllViewers().each { v ->
+                    v.getCustomOverlayLayers().remove(gateOverlay)
+                }
+                restoreDisplay()
+            })
+            stage.show()
+
+            if (!rows.isEmpty())
+                table.getSelectionModel().selectFirst()
+        }
+    }
+}

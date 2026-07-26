@@ -3,6 +3,11 @@ package qupath.ext.spatialtoolkit
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
+import qupath.ext.spatialtoolkit.panels.cellpose.CellposeBridgePanel
+import qupath.ext.spatialtoolkit.panels.figures.SpatialFiguresPanel
+import qupath.ext.spatialtoolkit.panels.infiltration.InfiltrationPanel
+import qupath.ext.spatialtoolkit.panels.nn.NearestNeighbourPanel
+import qupath.ext.spatialtoolkit.panels.phenotype.PhenotypeCallerPanel
 import qupath.lib.common.Version
 import qupath.lib.gui.QuPathGUI
 import qupath.lib.gui.extensions.QuPathExtension
@@ -30,8 +35,18 @@ class SpatialToolkitExtension implements QuPathExtension {
         }
         installed = true
 
-        gui.installCommand("$MENU>Nearest neighbour explorer",
-                { -> qupath.ext.spatialtoolkit.panels.NearestNeighbourPanel.show(gui) } as Runnable)
+        // Ordered as the analysis runs, so the menu itself shows the pipeline:
+        // segment, then phenotype, then look at where the cells are.
+        gui.installCommand("$MENU>1. Cellpose bridge (segmentation)",
+                { -> CellposeBridgePanel.show(gui) } as Runnable)
+        gui.installCommand("$MENU>2. Phenotype caller",
+                { -> PhenotypeCallerPanel.show(gui) } as Runnable)
+        gui.installCommand("$MENU>3. Nearest neighbour explorer",
+                { -> NearestNeighbourPanel.show(gui) } as Runnable)
+        gui.installCommand("$MENU>4. Infiltration analyzer",
+                { -> InfiltrationPanel.show(gui) } as Runnable)
+        gui.installCommand("$MENU>5. Spatial figures",
+                { -> SpatialFiguresPanel.show(gui) } as Runnable)
 
         logger.info('Spatial Toolkit installed')
     }

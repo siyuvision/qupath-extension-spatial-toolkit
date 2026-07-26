@@ -1,4 +1,4 @@
-package qupath.ext.spatialtoolkit.panels
+package qupath.ext.spatialtoolkit.panels.nn
 
 /**
  * Nearest Neighbour Explorer for QuPath

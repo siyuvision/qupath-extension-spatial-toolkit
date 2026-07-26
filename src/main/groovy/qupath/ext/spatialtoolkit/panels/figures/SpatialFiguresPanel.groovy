@@ -1,0 +1,2066 @@
+package qupath.ext.spatialtoolkit.panels.figures
+
+/**
+ * Spatial Figures for QuPath
+ *
+ * Publication-style summary figures from classified, measured cells:
+ *   - Export a cell-level table (expression + XY + classification)
+ *   - Distance distribution between two phenotypes (histogram)
+ *   - Phenotype proportions as 100% stacked bars (one column per annotation)
+ *   - Optional scimap suite: prior-knowledge phenotype rules, Leiden, heatmap/UMAP/…
+ *
+ * Stands alone as a single .groovy file for the JavaFX charts. The Cluster tab
+ * needs a local Python with scimap (and friends); discovery mirrors the Cellpose
+ * Bridge. Without Python the first three tabs still work.
+ *
+ * Tested against QuPath 0.7.0.
+ */
+
+import javafx.application.Platform
+import javafx.embed.swing.SwingFXUtils
+import javafx.geometry.Insets
+import javafx.geometry.Pos
+import javafx.scene.Scene
+import javafx.scene.SnapshotParameters
+import javafx.scene.chart.AreaChart
+import javafx.scene.chart.CategoryAxis
+import javafx.scene.chart.NumberAxis
+import javafx.scene.chart.StackedBarChart
+import javafx.scene.chart.XYChart
+import javafx.scene.control.Button
+import javafx.scene.control.CheckBox
+import javafx.scene.control.ComboBox
+import javafx.scene.control.Label
+import javafx.scene.control.ProgressIndicator
+import javafx.scene.control.ScrollPane
+import javafx.scene.control.Separator
+import javafx.scene.control.Spinner
+import javafx.scene.control.SpinnerValueFactory
+import javafx.scene.control.Tab
+import javafx.scene.control.TabPane
+import javafx.scene.control.TextArea
+import javafx.scene.control.TextField
+import javafx.scene.control.Tooltip
+import javafx.scene.image.ImageView
+import javafx.scene.image.WritableImage
+import javafx.scene.layout.GridPane
+import javafx.scene.layout.HBox
+import javafx.scene.layout.Priority
+import javafx.scene.layout.VBox
+import javafx.stage.DirectoryChooser
+import javafx.stage.FileChooser
+import javafx.stage.Stage
+import javafx.stage.Window
+import javax.imageio.ImageIO
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import org.locationtech.jts.geom.Coordinate
+import qupath.fx.dialogs.Dialogs
+import qupath.lib.objects.PathObject
+import qupath.lib.objects.classes.PathClassTools
+import qupath.lib.objects.hierarchy.events.PathObjectSelectionListener
+import static qupath.lib.gui.scripting.QPEx.getCurrentViewer
+import static qupath.lib.gui.scripting.QPEx.getProject
+import static qupath.lib.gui.scripting.QPEx.getProjectEntry
+import static qupath.lib.gui.scripting.QPEx.getQuPath
+import qupath.lib.gui.QuPathGUI
+
+
+// ---------------------------------------------------------------------------
+// Phenotype parsing (kept local so each toolkit tool stays one file)
+// ---------------------------------------------------------------------------
+
+class Pheno {
+
+    static final java.util.regex.Pattern MARKER_SUFFIX = ~/\s*\(\s*Opal\s*\d+\s*\)\s*$/
+
+    static String shortName(String name) {
+        if (name == null) return null
+        name = name.trim()
+        if (name.isEmpty() || name.endsWith('*')) return null
+        def s = name.replaceAll(MARKER_SUFFIX, '').trim()
+        return s.isEmpty() ? null : s
+    }
+
+    static Set<String> markersOf(PathObject det) {
+        def pc = det.getPathClass()
+        if (pc == null) return Collections.<String> emptySet()
+        def out = new HashSet<String>()
+        for (String name : PathClassTools.splitNames(pc)) {
+            def s = shortName(name)
+            if (s != null) out.add(s.toLowerCase())
+        }
+        return out
+    }
+
+    static List<String> collectMarkers(Collection<PathObject> detections) {
+        def seen = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)
+        for (PathObject det : detections) {
+            def pc = det.getPathClass()
+            if (pc == null) continue
+            for (String name : PathClassTools.splitNames(pc)) {
+                def s = shortName(name)
+                if (s != null) seen.put(s, s)
+            }
+        }
+        return new ArrayList<String>(seen.values())
+    }
+
+    static List parseExpression(String expr) {
+        if (expr == null || expr.trim().isEmpty()) return null
+        def terms = []
+        for (String raw : expr.split('&')) {
+            def t = raw.trim()
+            if (t.isEmpty()) continue
+            boolean want = true
+            if (t.endsWith('-')) {
+                want = false
+                t = t.substring(0, t.length() - 1).trim()
+            } else if (t.endsWith('+')) {
+                t = t.substring(0, t.length() - 1).trim()
+            }
+            if (t.isEmpty()) continue
+            terms.add([t.toLowerCase(), want])
+        }
+        return terms.isEmpty() ? null : terms
+    }
+
+    static boolean matches(Set<String> cellMarkers, List terms) {
+        for (def term : terms) {
+            if (cellMarkers.contains(term[0]) != term[1])
+                return false
+        }
+        return true
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Phenotype selector (tri-state checkboxes → "CD8+ & PD1-")
+// ---------------------------------------------------------------------------
+
+class PhenotypeSelector {
+
+    final javafx.scene.layout.VBox node = new javafx.scene.layout.VBox(6)
+    private final List<String> markers
+    private final boolean allowAdd
+    private final List<String> fixedLabels
+    private final javafx.scene.layout.VBox rowsBox = new javafx.scene.layout.VBox(4)
+    private final List<Map> rows = []
+    private final javafx.scene.control.Label warning = new javafx.scene.control.Label()
+    Closure onChange = {}
+
+    PhenotypeSelector(List<String> markers, boolean allowAdd, List<String> fixedLabels) {
+        this.markers = markers
+        this.allowAdd = allowAdd
+        this.fixedLabels = fixedLabels
+        def legend = new javafx.scene.control.Label(
+                'Click a marker to cycle:  ✓ positive  →  – negative  →  blank (any)')
+        legend.setStyle('-fx-font-size: 10px; -fx-text-fill: #666;')
+        warning.setStyle('-fx-font-size: 11px; -fx-text-fill: #c0392b;')
+        warning.setWrapText(true)
+        node.getChildren().addAll(legend, rowsBox)
+        if (allowAdd) {
+            def btnAdd = new javafx.scene.control.Button('+  Add phenotype')
+            btnAdd.setOnAction({ e -> addRow(null); fireChange() })
+            node.getChildren().add(new javafx.scene.layout.HBox(6, btnAdd))
+        }
+        node.getChildren().add(warning)
+    }
+
+    void addRow(String presetMarker) {
+        if (!allowAdd && rows.size() >= fixedLabels.size()) return
+        def boxes = [:]
+        def rowBox = new javafx.scene.layout.HBox(8)
+        rowBox.setAlignment(javafx.geometry.Pos.CENTER_LEFT)
+        def name = new javafx.scene.control.Label()
+        name.setMinWidth(allowAdd ? 90 : 120)
+        name.setStyle('-fx-font-weight: bold;')
+        rowBox.getChildren().add(name)
+        for (String m : markers) {
+            def cb = new javafx.scene.control.CheckBox(m)
+            cb.setAllowIndeterminate(true)
+            if (m == presetMarker) cb.setSelected(true)
+            cb.selectedProperty().addListener({ o, ov, nv -> fireChange() })
+            cb.indeterminateProperty().addListener({ o, ov, nv -> fireChange() })
+            boxes[m] = cb
+            rowBox.getChildren().add(cb)
+        }
+        def expr = new javafx.scene.control.Label()
+        expr.setMinWidth(150)
+        expr.setStyle('-fx-text-fill: #2c6fbb;')
+        rowBox.getChildren().add(expr)
+        def row = [name: name, boxes: boxes, expr: expr, container: rowBox]
+        if (allowAdd) {
+            def btnDel = new javafx.scene.control.Button('×')
+            btnDel.setOnAction({ e ->
+                if (rows.size() <= 1) return
+                rows.remove(row)
+                rowsBox.getChildren().remove(rowBox)
+                relabel()
+                fireChange()
+            })
+            rowBox.getChildren().add(btnDel)
+        }
+        rows.add(row)
+        rowsBox.getChildren().add(rowBox)
+        relabel()
+    }
+
+    private void fireChange() { if (onChange != null) onChange.call() }
+
+    private void relabel() {
+        rows.eachWithIndex { r, i ->
+            r.name.setText(allowAdd ? "Phenotype ${i + 1}" :
+                    (i < fixedLabels.size() ? fixedLabels[i] : "Phenotype ${i + 1}"))
+        }
+    }
+
+    private String exprOf(Map row) {
+        def parts = []
+        for (String m : markers) {
+            def cb = row.boxes[m]
+            if (cb.isIndeterminate()) parts.add(m + '-')
+            else if (cb.isSelected()) parts.add(m + '+')
+        }
+        return parts.join(' & ')
+    }
+
+    List<String> expressions() {
+        def out = []
+        def seen = new LinkedHashSet<String>()
+        def dupes = [], empties = []
+        rows.eachWithIndex { r, i ->
+            def e = exprOf(r)
+            r.expr.setText(e.isEmpty() ? '(nothing selected)' : e)
+            if (e.isEmpty()) { empties.add(i + 1); r.container.setStyle(''); return }
+            if (!seen.add(e)) { dupes.add(i + 1); r.container.setStyle('-fx-background-color: #ffe6e6;'); return }
+            r.container.setStyle('')
+            out.add(e)
+        }
+        def msgs = []
+        if (!dupes.isEmpty()) msgs.add("Phenotype ${dupes.join(', ')} duplicates an earlier row and was skipped.")
+        if (!empties.isEmpty() && empties.size() < rows.size())
+            msgs.add("Phenotype ${empties.join(', ')} has nothing selected.")
+        warning.setText(msgs.join('  '))
+        return out
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Spatial grid for nearest-neighbour distance queries (microns)
+// ---------------------------------------------------------------------------
+
+class SpatialGrid {
+    private double[] xs, ys
+    private PathObject[] objs
+    private double cellSize, minX, minY
+    private int nx, ny
+    private int[][] bins
+
+    SpatialGrid(double[] xs, double[] ys, PathObject[] objs) {
+        this.xs = xs; this.ys = ys; this.objs = objs
+        int n = xs.length
+        if (n == 0) { nx = 0; ny = 0; cellSize = 1; bins = new int[0][]; return }
+        double maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE
+        minX = Double.MAX_VALUE; minY = Double.MAX_VALUE
+        for (int i = 0; i < n; i++) {
+            if (xs[i] < minX) minX = xs[i]
+            if (xs[i] > maxX) maxX = xs[i]
+            if (ys[i] < minY) minY = ys[i]
+            if (ys[i] > maxY) maxY = ys[i]
+        }
+        double w = Math.max(maxX - minX, 1e-6), h = Math.max(maxY - minY, 1e-6)
+        cellSize = Math.max(Math.sqrt(w * h * 2.0 / n), 1e-6)
+        nx = (int) (w / cellSize) + 1
+        ny = (int) (h / cellSize) + 1
+        int[] counts = new int[nx * ny], cellOf = new int[n]
+        for (int i = 0; i < n; i++) {
+            int gx = clamp((int) ((xs[i] - minX) / cellSize), 0, nx - 1)
+            int gy = clamp((int) ((ys[i] - minY) / cellSize), 0, ny - 1)
+            int c = gy * nx + gx
+            cellOf[i] = c; counts[c]++
+        }
+        bins = new int[nx * ny][]
+        for (int c = 0; c < bins.length; c++) bins[c] = new int[counts[c]]
+        int[] fill = new int[nx * ny]
+        for (int i = 0; i < n; i++) {
+            int c = cellOf[i]
+            bins[c][fill[c]++] = i
+        }
+    }
+
+    private static int clamp(int v, int lo, int hi) { v < lo ? lo : (v > hi ? hi : v) }
+
+    int nearest(double px, double py, double maxDist, PathObject exclude) {
+        if (xs.length == 0) return -1
+        int best = -1
+        double bestD2 = maxDist > 0 ? maxDist * maxDist : Double.MAX_VALUE
+        int cx = clamp((int) ((px - minX) / cellSize), 0, Math.max(nx - 1, 0))
+        int cy = clamp((int) ((py - minY) / cellSize), 0, Math.max(ny - 1, 0))
+        int maxRing = nx + ny
+        for (int ring = 0; ring <= maxRing; ring++) {
+            for (int gy = cy - ring; gy <= cy + ring; gy++) {
+                if (gy < 0 || gy >= ny) continue
+                for (int gx = cx - ring; gx <= cx + ring; gx++) {
+                    if (gx < 0 || gx >= nx) continue
+                    if (ring > 0 && Math.abs(gx - cx) != ring && Math.abs(gy - cy) != ring) continue
+                    for (int idx : bins[gy * nx + gx]) {
+                        if (exclude != null && objs[idx].is(exclude)) continue
+                        double dx = xs[idx] - px, dy = ys[idx] - py, d2 = dx * dx + dy * dy
+                        if (d2 < bestD2) { bestD2 = d2; best = idx }
+                    }
+                }
+            }
+            if (best >= 0) {
+                double reach = ring * cellSize
+                if (reach * reach >= bestD2) break
+            }
+            if (cx - ring < 0 && cx + ring >= nx && cy - ring < 0 && cy + ring >= ny) break
+        }
+        return best
+    }
+
+    double distUm(int idx, double px, double py) {
+        double dx = xs[idx] - px, dy = ys[idx] - py
+        return Math.sqrt(dx * dx + dy * dy)
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Measurement helpers
+// ---------------------------------------------------------------------------
+
+class Meas {
+
+    static final List COMPARTMENTS = ['Nucleus', 'Cytoplasm', 'Membrane', 'Cell']
+    static final String WHOLE = 'Whole object'
+
+    static String compartmentOf(String measurement) {
+        if (measurement == null) return WHOLE
+        String lower = measurement.toLowerCase()
+        def hit = COMPARTMENTS.find { lower.startsWith(it.toLowerCase() + ':') }
+        if (hit != null) return hit
+        hit = COMPARTMENTS.find { lower.contains(': ' + it.toLowerCase() + ':') }
+        return hit ?: WHOLE
+    }
+
+    static String shortMarker(String channel) {
+        channel?.replaceAll(/\s*\(\s*Opal\s*\d+\s*\)\s*$/, '')?.trim()
+    }
+
+    /**
+     * Pick the mean measurement for one channel in one compartment, or null.
+     * Same naming conventions as the Phenotype Caller.
+     */
+    static String measurementFor(List<String> intensityMeasurements, String channel, String compartment) {
+        def hits = intensityMeasurements.findAll {
+            it.contains(channel) && compartmentOf(it) == compartment
+        }
+        if (hits.isEmpty()) return null
+        def meanOnly = hits.findAll { it ==~ /(?i).*[:\s]mean\s*$/ }
+        if (meanOnly.isEmpty()) meanOnly = hits.findAll { it.toLowerCase().contains('mean') }
+        return meanOnly ? meanOnly[0] : hits[0]
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Python / scimap discovery (Cellpose Bridge pattern, prefs key separated)
+// ---------------------------------------------------------------------------
+
+class ScimapEnv {
+    String path
+    String pythonVersion
+    String scimapVersion
+    String problem
+
+    boolean isUsable() { problem == null }
+
+    String label() {
+        def f = new File(path)
+        def parent = f.getParentFile()
+        if (parent?.getName()?.equalsIgnoreCase('Scripts')) {
+            def venv = parent.getParentFile()
+            def proj = venv?.getParentFile()
+            return proj ? "${proj.getName()}/${venv.getName()}" : (venv?.getName() ?: path)
+        }
+        return parent?.getName() ?: path
+    }
+
+    String describe() {
+        if (usable)
+            return "${label()}   —   Python ${pythonVersion}, scimap ${scimapVersion}"
+        return "${label()}   —   Python ${pythonVersion ?: '?'}, ${problem}"
+    }
+
+    String toString() { describe() }
+}
+
+
+class ScimapFinder {
+
+    static List run(List<String> cmd, long timeoutSeconds, Closure onLine) {
+        try {
+            def pb = new ProcessBuilder(cmd)
+            pb.redirectErrorStream(true)
+            // scimap pulls numba; on some Windows + Intel SVML builds that crashes
+            // with "LLVM ERROR: Symbol not found: __svml_sqrtf8" unless this is set.
+            pb.environment().put('NUMBA_DISABLE_INTEL_SVML', '1')
+            def proc = pb.start()
+            def out = new StringBuilder()
+            def reader = new Thread({
+                proc.inputStream.eachLine { line ->
+                    out.append(line).append('\n')
+                    if (onLine != null) {
+                        try { onLine.call(line) } catch (Exception ignored) {}
+                    }
+                }
+            })
+            reader.setDaemon(true)
+            reader.start()
+            boolean finished = proc.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                return [-1, out.toString() + '\n(timed out)']
+            }
+            reader.join(2000)
+            return [proc.exitValue(), out.toString()]
+        } catch (Exception e) {
+            return [-1, e.getMessage() ?: e.toString()]
+        }
+    }
+
+    private static File interpreterIn(File dir) {
+        if (dir == null || !dir.isDirectory()) return null
+        def win = new File(dir, 'Scripts/python.exe')
+        if (win.isFile()) return win
+        def conda = new File(dir, 'python.exe')
+        if (conda.isFile()) return conda
+        def unix = new File(dir, 'bin/python')
+        if (unix.isFile()) return unix
+        return null
+    }
+
+    private static void scanForVenvs(File root, int depth, long deadline, Set<String> out) {
+        if (root == null || !root.isDirectory() || depth < 0 || System.currentTimeMillis() > deadline) return
+        def name = root.getName()
+        if (name in ['node_modules', '.git', '__pycache__', 'site-packages', '.cache']) return
+        def here = interpreterIn(root)
+        if (here != null) { out.add(here.absolutePath); return }
+        def children = root.listFiles({ f -> f.isDirectory() } as FileFilter)
+        if (children == null) return
+        for (File c : children) {
+            if (System.currentTimeMillis() > deadline) return
+            scanForVenvs(c, depth - 1, deadline, out)
+        }
+    }
+
+    static List<String> candidates(List<String> extraRoots = []) {
+        def out = new LinkedHashSet<String>()
+        def home = System.getProperty('user.home')
+        def localAppData = System.getenv('LOCALAPPDATA') ?: "${home}/AppData/Local"
+        def appData = System.getenv('APPDATA') ?: "${home}/AppData/Roaming"
+        def remembered = java.util.prefs.Preferences.userRoot()
+                .node('qupath/spatial-figures').get('python', null)
+        if (remembered && new File(remembered).isFile()) out.add(remembered)
+
+        def condaRoots = []
+        ["${home}/anaconda3", "${home}/miniconda3", "${home}/miniforge3", "${home}/mambaforge",
+         "${home}/micromamba", 'C:/ProgramData/anaconda3', 'C:/ProgramData/miniconda3',
+         'C:/ProgramData/miniforge3'].each { condaRoots.add(it as String) }
+        extraRoots.each { r ->
+            ['miniforge', 'miniforge3', 'miniconda3', 'anaconda3', 'envs'].each { sub ->
+                condaRoots.add("${r}/${sub}" as String)
+            }
+            condaRoots.add(r as String)
+        }
+        condaRoots.each { root ->
+            def base = new File(root as String)
+            if (!base.isDirectory()) return
+            def exe = interpreterIn(base)
+            if (exe != null) out.add(exe.absolutePath)
+            def envs = new File(base, 'envs')
+            def envParent = envs.isDirectory() ? envs : base
+            envParent.listFiles({ f -> f.isDirectory() } as FileFilter)?.each { env ->
+                def p = interpreterIn(env)
+                if (p != null) out.add(p.absolutePath)
+            }
+        }
+        ["${appData}/uv/python", "${localAppData}/uv/python"].each { root ->
+            new File(root as String).listFiles({ f -> f.isDirectory() } as FileFilter)?.each {
+                def p = interpreterIn(it)
+                if (p != null) out.add(p.absolutePath)
+            }
+        }
+        new File("${localAppData}/Programs/Python").listFiles({ f -> f.isDirectory() } as FileFilter)?.each {
+            def p = new File(it, 'python.exe')
+            if (p.isFile()) out.add(p.absolutePath)
+        }
+        long deadline = System.currentTimeMillis() + 15_000
+        extraRoots.each { r -> scanForVenvs(new File(r as String), 3, deadline, out) }
+        ['python', 'python3'].each { out.add(it) }
+        return out.toList()
+    }
+
+    static List<String> defaultSearchRoots() {
+        def out = [System.getProperty('user.home')]
+        File.listRoots().each { r ->
+            def p = r.getAbsolutePath()
+            if (!p.toUpperCase().startsWith('C')) out.add(p)
+        }
+        // Folders the user previously browsed to (uv project trees, etc.)
+        out.addAll(rememberedRoots())
+        return out
+    }
+
+    static ScimapEnv probe(String python) {
+        def env = new ScimapEnv(path: python)
+        def (int rc, String ver) = run([python, '--version'], 15, null)
+        if (rc != 0) { env.problem = 'not runnable'; return env }
+        env.pythonVersion = ver.trim().replaceAll(/^Python\s+/, '')
+        def probeFile = File.createTempFile('qupath-scimap-probe', '.py')
+        probeFile.deleteOnExit()
+        // Do NOT import scimap here. On some Windows uv envs, importing scimap
+        // crashes the process (numba / Intel SVML), which used to surface as
+        // "could not query packages" even when scimap was installed. Metadata
+        // and find_spec are enough to know it is present.
+        probeFile.setText('''import sys
+sm = ""
+try:
+    from importlib.metadata import version, PackageNotFoundError
+except ImportError:
+    from importlib_metadata import version, PackageNotFoundError
+try:
+    sm = version("scimap")
+except Exception:
+    sm = ""
+if not sm:
+    try:
+        import importlib.util
+        if importlib.util.find_spec("scimap") is not None:
+            sm = "?"
+    except Exception:
+        pass
+print("SFINFO|%d.%d|%s" % (sys.version_info[0], sys.version_info[1], sm))
+''', 'UTF-8')
+        def (int rc2, String out) = run([python, probeFile.absolutePath], 60, null)
+        probeFile.delete()
+        def line = out.readLines().find { it.startsWith('SFINFO|') }
+        if (line == null) {
+            env.problem = 'could not query packages'
+            return env
+        }
+        def fields = line.split('\\|', -1)
+        String smVersion = fields.length > 2 ? fields[2] : ''
+        if (smVersion.isEmpty()) {
+            env.problem = 'scimap not installed'
+            return env
+        }
+        env.scimapVersion = smVersion == '?' ? 'present' : smVersion
+        return env
+    }
+
+    static List<ScimapEnv> findAll(List<String> extraRoots = defaultSearchRoots()) {
+        def cands = candidates(extraRoots)
+        def pool = java.util.concurrent.Executors.newFixedThreadPool(
+                Math.min(6, Math.max(2, Runtime.getRuntime().availableProcessors())))
+        try {
+            def futures = cands.collect { c -> pool.submit({ probe(c) } as java.util.concurrent.Callable) }
+            def envs = []
+            futures.eachWithIndex { f, i ->
+                try {
+                    envs.add(f.get(120, TimeUnit.SECONDS))
+                } catch (Exception ignored) {
+                    envs.add(new ScimapEnv(path: cands[i], problem: 'probe timed out'))
+                }
+            }
+            def seen = new HashSet<String>()
+            return envs.findAll {
+                String key
+                try { key = new File(it.path).getCanonicalPath().toLowerCase() }
+                catch (Exception ignored) { key = it.path.toLowerCase() }
+                return seen.add(key)
+            }.sort { a, b ->
+                int byUsable = (a.usable ? 0 : 1) <=> (b.usable ? 0 : 1)
+                if (byUsable != 0) return byUsable
+                return (b.scimapVersion ?: '') <=> (a.scimapVersion ?: '')
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /** Turn a user pick into an interpreter path: python.exe, or a venv / project folder. */
+    static File resolvePython(File chosen) {
+        if (chosen == null) return null
+        if (chosen.isFile()) {
+            String n = chosen.getName().toLowerCase()
+            if (n == 'python.exe' || n == 'python' || n == 'python3')
+                return chosen
+            return null
+        }
+        if (!chosen.isDirectory())
+            return null
+        def here = interpreterIn(chosen)
+        if (here != null) return here
+        // Project folder that contains a uv/venv layout
+        for (String sub : ['.venv', 'venv', '.uv', 'env']) {
+            def nested = interpreterIn(new File(chosen, sub))
+            if (nested != null) return nested
+        }
+        return null
+    }
+
+    static List<String> rememberedRoots() {
+        try {
+            def raw = java.util.prefs.Preferences.userRoot()
+                    .node('qupath/spatial-figures').get('extra_roots', '')
+            return raw.tokenize('|').findAll { it && new File(it).isDirectory() }
+        } catch (Exception ignored) {
+            return []
+        }
+    }
+
+    static void rememberExtraRoot(String dir) {
+        if (dir == null || dir.isEmpty()) return
+        try {
+            def prefs = java.util.prefs.Preferences.userRoot().node('qupath/spatial-figures')
+            def roots = new LinkedHashSet<String>(rememberedRoots())
+            roots.add(new File(dir).getAbsolutePath())
+            // Keep the list short
+            def list = roots.toList()
+            if (list.size() > 12) list = list[-12..-1]
+            prefs.put('extra_roots', list.join('|'))
+        } catch (Exception ignored) {}
+    }
+
+    static void remember(String python) {
+        try {
+            java.util.prefs.Preferences.userRoot().node('qupath/spatial-figures').put('python', python)
+        } catch (Exception ignored) {}
+    }
+
+    static void rememberScript(String path) {
+        try {
+            java.util.prefs.Preferences.userRoot().node('qupath/spatial-figures').put('scimap_script', path)
+        } catch (Exception ignored) {}
+    }
+
+    static String advice(List<ScimapEnv> envs) {
+        if (envs.any { it.usable }) return ''
+        def best = envs.find { it.pythonVersion }
+        def sb = new StringBuilder()
+        sb.append('No Python with scimap was found by the automatic scan.\n\n')
+        sb.append('If scimap lives in a uv / project venv, click … and pick that environment\'s\n')
+        sb.append('python.exe (usually …\\\\.venv\\\\Scripts\\\\python.exe), or the .venv folder itself.\n\n')
+        sb.append('Install with uv (preferred for uv venvs) or pip:\n')
+        sb.append('  uv pip install scimap scanpy anndata matplotlib pandas numpy\n')
+        sb.append('  # or:  python -m pip install …\n\n')
+        if (best)
+            sb.append("Most promising interpreter so far:\n  ${best.path}\n\n")
+        sb.append('Distance and Proportion tabs do not need Python.')
+        return sb.toString()
+    }
+}
+
+class SpatialFiguresPanel {
+
+    private static final PANEL_TITLE = 'Spatial figures'
+    private static final PREF_NODE = 'qupath/spatial-figures'
+    private static final CELL_COMPARTMENTS = ['Nucleus', 'Cytoplasm', 'Membrane', 'Cell']
+    private static final WHOLE_OBJECT = 'Whole object'
+    private static final CLUSTER_MEAS = 'SpatialFigures: cluster'
+
+    static void show(QuPathGUI gui) {
+        // ---------------------------------------------------------------------------
+        // Entry checks
+        // ---------------------------------------------------------------------------
+
+        def qupath = gui
+        def viewer = getCurrentViewer()
+        if (viewer == null || viewer.getImageData() == null) {
+            Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image before running this script.')
+            return
+        }
+        def imageData = viewer.getImageData()
+        def server = imageData.getServer()
+        def cal = server.getPixelCalibration()
+        if (cal == null || !cal.hasPixelSizeMicrons()) {
+            Dialogs.showErrorMessage(PANEL_TITLE,
+                    'This image has no pixel size in microns.\nSet it in the Image tab first.')
+            return
+        }
+        double pxUm = cal.getAveragedPixelSizeMicrons()
+        def detections = viewer.getHierarchy().getDetectionObjects().findAll { it.getROI() != null }
+        if (detections.isEmpty()) {
+            Dialogs.showErrorMessage(PANEL_TITLE, 'No detections found. Run cell detection first.')
+            return
+        }
+
+        def channels = (0..<server.nChannels()).collect { server.getChannel(it).getName() }
+        def allMeasurements = new TreeSet<String>()
+        int scanned = 0
+        for (PathObject det : detections) {
+            allMeasurements.addAll(det.getMeasurementList().getNames())
+            if (++scanned >= 400) break
+        }
+        def intensityMeasurements = allMeasurements.findAll { m ->
+            channels.any { ch -> ch && m.contains(ch) }
+        }.toList().sort()
+
+        def compartmentsPresent = CELL_COMPARTMENTS.findAll { c ->
+            intensityMeasurements.any { Meas.compartmentOf(it) == c }
+        }
+        if (intensityMeasurements.any { Meas.compartmentOf(it) == WHOLE_OBJECT })
+            compartmentsPresent.add(WHOLE_OBJECT)
+        def defaultCompartment = [WHOLE_OBJECT, 'Cell', 'Nucleus', 'Cytoplasm', 'Membrane']
+                .find { compartmentsPresent.contains(it) } ?: WHOLE_OBJECT
+
+        // Marker short names from channels (skip DAPI / AF), falling back to classifications
+        def channelMarkers = channels.collect { Meas.shortMarker(it) }.findAll { name ->
+            name && !(name ==~ /(?i)(dapi|autofluorescence|af)/)
+        }.unique(false)
+        def classMarkers = Pheno.collectMarkers(detections)
+        def dataMarkers = channelMarkers ?: classMarkers
+        if (dataMarkers.isEmpty()) dataMarkers = classMarkers
+
+        def imageName = server.getMetadata()?.getName() ?: 'image'
+
+        def state = [
+                pairs          : [],       // NN distance rows for export
+                propRows       : [],       // proportion rows
+                scopeAnns      : [],       // selected annotations driving Distance / Proportion
+                lastOutDir     : null,
+                running        : new AtomicBoolean(false),
+                thresholdsFile : null
+        ]
+
+        // ---------------------------------------------------------------------------
+        // Shared helpers used by the UI
+        // ---------------------------------------------------------------------------
+
+        def escCsv = { String s -> '"' + (s ?: '').replace('"', '""') + '"' }
+
+        def classificationText = { PathObject det ->
+            def pc = det.getPathClass()
+            return pc == null ? '' : pc.toString()
+        }
+
+        /**
+         * Build the cell table for the currently selected markers/compartments.
+         * Returns [header: List<String>, rows: List<List>, status: String]
+         */
+        def buildCellTable = { List<String> markers, Map<String, String> compartmentByMarker ->
+            def header = ['image', 'cell_id', 'centroid_x_um', 'centroid_y_um', 'classification'] + markers
+            def measByMarker = [:]
+            def missing = []
+            for (String m : markers) {
+                def ch = channels.find { Meas.shortMarker(it)?.equalsIgnoreCase(m) } ?: m
+                def comp = compartmentByMarker[m] ?: defaultCompartment
+                def meas = Meas.measurementFor(intensityMeasurements, ch, comp)
+                if (meas == null && ch != m)
+                    meas = Meas.measurementFor(intensityMeasurements, m, comp)
+                // Fall back across compartments so a marker still exports something
+                if (meas == null) {
+                    for (String c : [comp] + compartmentsPresent) {
+                        meas = Meas.measurementFor(intensityMeasurements, ch, c)
+                                ?: Meas.measurementFor(intensityMeasurements, m, c)
+                        if (meas != null) break
+                    }
+                }
+                if (meas == null) missing.add(m)
+                measByMarker[m] = meas
+            }
+            def rows = []
+            for (PathObject det : detections) {
+                def roi = det.getROI()
+                def row = [
+                        imageName,
+                        det.getID().toString(),
+                        String.format('%.4f', roi.getCentroidX() * pxUm),
+                        String.format('%.4f', roi.getCentroidY() * pxUm),
+                        classificationText(det)
+                ]
+                for (String m : markers) {
+                    def meas = measByMarker[m]
+                    if (meas == null) {
+                        row.add('')
+                    } else {
+                        double v = det.getMeasurementList().get(meas)
+                        row.add(Double.isFinite(v) ? String.format('%.6f', v) : '')
+                    }
+                }
+                rows.add(row)
+            }
+            String status = "${rows.size()} cells · ${markers.size()} markers"
+            if (!intensityMeasurements)
+                status += ' · no intensity measurements (XY + classification only)'
+            if (!missing.isEmpty())
+                status += " · no intensity for: ${missing.join(', ')}"
+            return [header: header, rows: rows, status: status, missing: missing]
+        }
+
+        def writeCsvTable = { File file, List header, List rows ->
+            def sb = new StringBuilder()
+            sb.append(header.collect { escCsv(it as String) }.join(',')).append('\n')
+            for (def row : rows) {
+                sb.append(row.collect { escCsv(it as String) }.join(',')).append('\n')
+            }
+            file.setText(sb.toString(), 'UTF-8')
+        }
+
+        def snapshotNode = { javafx.scene.Node node, File file ->
+            WritableImage wi = node.snapshot(new SnapshotParameters(), null)
+            def bi = SwingFXUtils.fromFXImage(wi, null)
+            ImageIO.write(bi, 'PNG', file)
+        }
+
+        /** Display name for an annotation column. */
+        def annotationLabel = { PathObject ann, int index ->
+            def n = ann.getName()?.trim()
+            if (n) return n
+            def c = ann.getPathClass()?.toString()?.trim()
+            if (c) return c
+            return "Annotation ${index + 1}"
+        }
+
+        /** Unique labels when several annotations share a name. */
+        def uniqueAnnotationLabels = { List<PathObject> anns ->
+            def used = [:]
+            def out = []
+            anns.eachWithIndex { PathObject ann, int i ->
+                def base = annotationLabel(ann, i)
+                int n = (used[base] ?: 0) + 1
+                used[base] = n
+                out.add(n == 1 ? base : "${base} (${n})")
+            }
+            return out
+        }
+
+        /** Cells whose centroid falls inside the annotation ROI. */
+        def cellsInAnnotation = { PathObject ann ->
+            if (ann == null || ann.getROI() == null) return []
+            def g = ann.getROI().getGeometry()
+            def factory = g.getFactory()
+            return detections.findAll { det ->
+                def r = det.getROI()
+                try {
+                    g.contains(factory.createPoint(new Coordinate(r.getCentroidX(), r.getCentroidY())))
+                } catch (Exception ignored) {
+                    false
+                }
+            }
+        }
+
+        /**
+         * Cells in scope for Distance: union of selected annotations, or the whole
+         * image when nothing is selected.
+         */
+        def cellsInScope = {
+            def anns = state.scopeAnns as List
+            if (anns == null || anns.isEmpty())
+                return detections
+            def seen = new HashSet<PathObject>()
+            def out = []
+            for (PathObject ann : anns) {
+                for (PathObject det : cellsInAnnotation(ann)) {
+                    if (seen.add(det)) out.add(det)
+                }
+            }
+            return out
+        }
+
+        // ---------------------------------------------------------------------------
+        // UI
+        // ---------------------------------------------------------------------------
+
+        Platform.runLater {
+
+            for (Window w : new ArrayList<Window>(Window.getWindows()))
+                if (w instanceof Stage && PANEL_TITLE == ((Stage) w).getTitle())
+                    ((Stage) w).close()
+
+            def labelStatus = new Label()
+            labelStatus.setWrapText(true)
+            labelStatus.setStyle('-fx-text-fill: #444;')
+
+            // Region scope shared by Distance + Proportion. Live updates use the same
+            // PathObjectSelectionListener pattern as the Infiltration Analyzer.
+            def labelScope = new Label('Scope: whole image')
+            labelScope.setWrapText(true)
+            labelScope.setStyle('-fx-text-fill: #2c6fbb;')
+            def cbFollow = new CheckBox('Follow selection')
+            cbFollow.setSelected(true)
+            def btnRefreshScope = new Button('Refresh from selection')
+
+            // Placeholders filled after the chart closures exist
+            def recomputeDistanceRef = [run: {}]
+            def recomputeProportionRef = [run: {}]
+
+            def describeScope = {
+                def anns = state.scopeAnns as List
+                if (anns == null || anns.isEmpty()) {
+                    labelScope.setText("Scope: whole image (${detections.size()} cells)")
+                    return
+                }
+                def labels = uniqueAnnotationLabels(anns)
+                def counts = anns.collect { cellsInAnnotation(it).size() }
+                def parts = []
+                labels.eachWithIndex { lab, i -> parts.add("${lab} (${counts[i]})") }
+                labelScope.setText('Scope: ' + parts.join(' · '))
+            }
+
+            def applyScope = { List<PathObject> anns ->
+                state.scopeAnns = anns ?: []
+                describeScope()
+                recomputeDistanceRef.run.call()
+                recomputeProportionRef.run.call()
+            }
+
+            def refreshScopeFromSelection = {
+                def sel = viewer.getHierarchy().getSelectionModel().getSelectedObjects()
+                        .findAll { it.isAnnotation() && it.getROI() != null && !it.getROI().isEmpty() }
+                applyScope(sel as List)
+            }
+
+            btnRefreshScope.setOnAction({ e -> refreshScopeFromSelection() })
+
+            def selectionListener = { PathObject nowSelected, PathObject previous, Collection all ->
+                Platform.runLater {
+                    if (!cbFollow.isSelected())
+                        return
+                    refreshScopeFromSelection()
+                }
+            } as PathObjectSelectionListener
+            viewer.getHierarchy().getSelectionModel().addPathObjectSelectionListener(selectionListener)
+
+            def scopeBar = new HBox(10, cbFollow, btnRefreshScope, labelScope)
+            scopeBar.setAlignment(Pos.CENTER_LEFT)
+            scopeBar.setPadding(new Insets(4, 8, 4, 8))
+
+            // ---- Data tab --------------------------------------------------------
+
+            def markerChecks = [:]
+            def compartmentCombos = [:]
+            def markerGrid = new GridPane()
+            markerGrid.setHgap(8)
+            markerGrid.setVgap(4)
+            markerGrid.add(new Label('Use'), 0, 0)
+            markerGrid.add(new Label('Marker'), 1, 0)
+            markerGrid.add(new Label('Compartment'), 2, 0)
+            dataMarkers.eachWithIndex { m, i ->
+                def cb = new CheckBox()
+                cb.setSelected(true)
+                def combo = new ComboBox<String>()
+                combo.getItems().addAll(compartmentsPresent ?: [WHOLE_OBJECT])
+                def available = compartmentsPresent.findAll { c ->
+                    def ch = channels.find { Meas.shortMarker(it)?.equalsIgnoreCase(m) } ?: m
+                    Meas.measurementFor(intensityMeasurements, ch, c) != null ||
+                            Meas.measurementFor(intensityMeasurements, m, c) != null
+                }
+                if (!available.isEmpty()) {
+                    combo.getItems().setAll(available)
+                    combo.getSelectionModel().select(available.contains(defaultCompartment) ? defaultCompartment : available[0])
+                } else {
+                    combo.getSelectionModel().select(defaultCompartment)
+                }
+                markerChecks[m] = cb
+                compartmentCombos[m] = combo
+                markerGrid.add(cb, 0, i + 1)
+                markerGrid.add(new Label(m), 1, i + 1)
+                markerGrid.add(combo, 2, i + 1)
+            }
+
+            def labelDataStatus = new Label()
+            labelDataStatus.setWrapText(true)
+
+            def selectedMarkers = {
+                dataMarkers.findAll { markerChecks[it].isSelected() }
+            }
+            def compartmentMap = {
+                def map = [:]
+                selectedMarkers().each { m -> map[m] = compartmentCombos[m].getValue() ?: defaultCompartment }
+                return map
+            }
+
+            def refreshDataStatus = {
+                def markers = selectedMarkers()
+                if (markers.isEmpty()) {
+                    labelDataStatus.setText('Select at least one marker.')
+                    return
+                }
+                def table = buildCellTable(markers, compartmentMap())
+                labelDataStatus.setText(table.status as String)
+            }
+            markerChecks.values().each { it.selectedProperty().addListener({ o, ov, nv -> refreshDataStatus() }) }
+            compartmentCombos.values().each { it.valueProperty().addListener({ o, ov, nv -> refreshDataStatus() }) }
+            refreshDataStatus()
+
+            def btnExportTable = new Button('Export cell table CSV')
+            btnExportTable.setOnAction({ e ->
+                def markers = selectedMarkers()
+                if (markers.isEmpty()) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select at least one marker.')
+                    return
+                }
+                def table = buildCellTable(markers, compartmentMap())
+                def chooser = new FileChooser()
+                chooser.setTitle('Save cell table')
+                chooser.setInitialFileName("${imageName}_cell_table.csv")
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
+                def file = chooser.showSaveDialog(qupath.getStage())
+                if (file == null) return
+                writeCsvTable(file, table.header as List, table.rows as List)
+                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${table.rows.size()} rows to ${file.getName()}")
+            })
+
+            def btnLoadThr = new Button('Load thresholds CSV…')
+            def btnFindThr = new Button('Find from project')
+            def labelThr = new Label('No thresholds loaded.')
+            labelThr.setStyle('-fx-text-fill: #666; -fx-font-size: 11px;')
+            def thrPrefs = java.util.prefs.Preferences.userRoot().node('qupath.ia4u.spatial')
+            def adoptThresholds = { File file, String how ->
+                if (file == null || !file.isFile()) return false
+                state.thresholdsFile = file
+                thrPrefs.put('phenotype_thresholds', file.getAbsolutePath())
+                labelThr.setText("Thresholds: ${file.getName()} (${how})")
+                labelThr.setStyle('-fx-text-fill: #2e7d32; -fx-font-size: 11px;')
+                return true
+            }
+            def findProjectThresholds = {
+                def candidates = []
+                try {
+                    def entry = getProjectEntry()
+                    def entryPath = entry?.getEntryPath()
+                    if (entryPath != null)
+                        candidates.add(entryPath.resolve('phenotype_thresholds.csv').toFile())
+                } catch (Throwable ignored) { }
+                try {
+                    def project = getProject()
+                    def projFile = project?.getPath()?.toFile()
+                    if (projFile != null) {
+                        def parent = projFile.isFile() ? projFile.getParentFile() : projFile
+                        if (parent != null)
+                            candidates.add(new File(parent, 'phenotype_thresholds.csv'))
+                    }
+                } catch (Throwable ignored) { }
+                def remembered = thrPrefs.get('phenotype_thresholds', null)
+                if (remembered)
+                    candidates.add(new File(remembered))
+                return candidates.find { it != null && it.isFile() }
+            }
+            btnLoadThr.setOnAction({ e ->
+                def chooser = new FileChooser()
+                chooser.setTitle('Load Phenotype Caller thresholds')
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
+                def file = chooser.showOpenDialog(qupath.getStage())
+                if (file == null) return
+                adoptThresholds(file, 'manual')
+            })
+            btnFindThr.setOnAction({ e ->
+                def hit = findProjectThresholds()
+                if (hit == null) {
+                    Dialogs.showErrorMessage(PANEL_TITLE,
+                            'No phenotype_thresholds.csv found.\n\n' +
+                                    'In Phenotype Caller, set thresholds and click Apply classifications —\n' +
+                                    'it auto-saves next to the project image entry. Or use Load thresholds CSV…')
+                    return
+                }
+                adoptThresholds(hit, 'project')
+                Dialogs.showInfoNotification(PANEL_TITLE, "Loaded ${hit.getAbsolutePath()}")
+            })
+            // Auto-load if Phenotype Caller already saved thresholds for this project/image
+            def autoThr = findProjectThresholds()
+            if (autoThr != null)
+                adoptThresholds(autoThr, 'auto')
+            else
+                labelThr.setText('No thresholds yet — run Phenotype Caller → Apply (auto-saves), or Load CSV…')
+
+            def dataBox = new VBox(10,
+                    new Label("${detections.size()} detections · pixel size ${String.format('%.4f', pxUm)} µm"),
+                    new Label(intensityMeasurements.isEmpty()
+                            ? 'No intensity measurements found — export will still include XY and classification.'
+                            : "Intensity measurements detected. Default compartment: ${defaultCompartment}."),
+                    new ScrollPane(markerGrid),
+                    labelDataStatus,
+                    new HBox(8, btnExportTable, btnLoadThr, btnFindThr),
+                    labelThr)
+            dataBox.setPadding(new Insets(10))
+            def scrollData = new ScrollPane(dataBox)
+            scrollData.setFitToWidth(true)
+
+            // ---- Distance tab ----------------------------------------------------
+
+            def distMarkers = classMarkers.isEmpty() ? dataMarkers : classMarkers
+            def distSelector = new PhenotypeSelector(distMarkers, false, ['Source (A):', 'Target (B):'])
+            if (!distMarkers.isEmpty()) {
+                distSelector.addRow(distMarkers.find { it.equalsIgnoreCase('CD8') } ?: distMarkers[0])
+                distSelector.addRow(distMarkers.size() > 1
+                        ? (distMarkers.find { it.equalsIgnoreCase('CK') } ?: distMarkers[1])
+                        : distMarkers[0])
+            }
+
+            def spinMaxDist = new Spinner<Double>(new SpinnerValueFactory.DoubleSpinnerValueFactory(0, 10000, 0, 5))
+            spinMaxDist.setEditable(true)
+            spinMaxDist.setPrefWidth(90)
+            def spinBins = new Spinner<Integer>(new SpinnerValueFactory.IntegerSpinnerValueFactory(5, 200, 40, 5))
+            spinBins.setEditable(true)
+            spinBins.setPrefWidth(80)
+            def cbEcdf = new CheckBox('Show cumulative (ECDF)')
+            def distX = new NumberAxis()
+            distX.setLabel('Distance (µm)')
+            def distY = new NumberAxis()
+            distY.setLabel('Count')
+            def distChart = new AreaChart<Number, Number>(distX, distY)
+            distChart.setTitle('Nearest-neighbour distance distribution')
+            distChart.setCreateSymbols(false)
+            distChart.setAnimated(false)
+            distChart.setPrefHeight(320)
+            def labelDistStatus = new Label()
+            labelDistStatus.setWrapText(true)
+
+            def recomputeDistance = {
+                def exprs = distSelector.expressions()
+                state.pairs = []
+                distChart.getData().clear()
+                if (exprs.size() < 2) {
+                    labelDistStatus.setText('Select two different phenotypes.')
+                    return
+                }
+                def exprA = exprs[0], exprB = exprs[1]
+                if (exprA == exprB) {
+                    labelDistStatus.setText('Source and target must differ.')
+                    return
+                }
+                def termsA = Pheno.parseExpression(exprA)
+                def termsB = Pheno.parseExpression(exprB)
+                def scoped = cellsInScope()
+                def listA = [], listB = []
+                for (PathObject det : scoped) {
+                    def mk = Pheno.markersOf(det)
+                    if (Pheno.matches(mk, termsA)) listA.add(det)
+                    if (Pheno.matches(mk, termsB)) listB.add(det)
+                }
+                def scopeAnns = state.scopeAnns as List
+                def scopeNote = (scopeAnns == null || scopeAnns.isEmpty())
+                        ? 'whole image' : "${scopeAnns.size()} annotation(s)"
+                if (listA.isEmpty() || listB.isEmpty()) {
+                    labelDistStatus.setText("Matched A=${listA.size()}, B=${listB.size()} in ${scopeNote}. Nothing to plot.")
+                    return
+                }
+                double[] bxs = new double[listB.size()], bys = new double[listB.size()]
+                PathObject[] bObjs = new PathObject[listB.size()]
+                for (int j = 0; j < listB.size(); j++) {
+                    def r = listB[j].getROI()
+                    bxs[j] = r.getCentroidX() * pxUm
+                    bys[j] = r.getCentroidY() * pxUm
+                    bObjs[j] = listB[j]
+                }
+                def grid = new SpatialGrid(bxs, bys, bObjs)
+                double maxD = (spinMaxDist.getValue() ?: 0d) as double
+                def dists = []
+                def pairs = []
+                for (PathObject a : listA) {
+                    def r = a.getROI()
+                    double ax = r.getCentroidX() * pxUm, ay = r.getCentroidY() * pxUm
+                    int idx = grid.nearest(ax, ay, maxD, a)
+                    if (idx < 0) continue
+                    double d = grid.distUm(idx, ax, ay)
+                    dists.add(d)
+                    def b = bObjs[idx]
+                    def br = b.getROI()
+                    pairs.add([a, b, d, ax, ay, br.getCentroidX() * pxUm, br.getCentroidY() * pxUm])
+                }
+                state.pairs = pairs
+                if (dists.isEmpty()) {
+                    labelDistStatus.setText("A=${listA.size()}, B=${listB.size()}, no pairs within limit.")
+                    return
+                }
+                dists.sort()
+                int nBins = spinBins.getValue() ?: 40
+                double lo = 0, hi = dists[-1]
+                if (hi <= lo) hi = lo + 1
+                double width = (hi - lo) / nBins
+                def counts = new int[nBins]
+                for (double d : dists) {
+                    int b = (int) ((d - lo) / width)
+                    if (b >= nBins) b = nBins - 1
+                    if (b < 0) b = 0
+                    counts[b]++
+                }
+                def series = new XYChart.Series<Number, Number>()
+                series.setName(cbEcdf.isSelected() ? 'ECDF' : 'Histogram')
+                if (cbEcdf.isSelected()) {
+                    distY.setLabel('Cumulative fraction')
+                    int n = dists.size()
+                    for (int i = 0; i < n; i++)
+                        series.getData().add(new XYChart.Data<Number, Number>((Number) dists[i], (Number) ((i + 1) / (double) n)))
+                } else {
+                    distY.setLabel('Count')
+                    for (int i = 0; i < nBins; i++) {
+                        double centre = lo + (i + 0.5) * width
+                        series.getData().add(new XYChart.Data<Number, Number>((Number) centre, (Number) counts[i]))
+                    }
+                }
+                distChart.getData().add(series)
+                double median = dists.size() % 2 == 1 ? dists[(int) (dists.size() / 2)]
+                        : (dists[(int) (dists.size() / 2) - 1] + dists[(int) (dists.size() / 2)]) / 2.0
+                labelDistStatus.setText(String.format(
+                        '%s → %s · A=%d B=%d links=%d · median %.1f µm · max %.1f µm · %s',
+                        exprA, exprB, listA.size(), listB.size(), dists.size(), median, dists[-1], scopeNote))
+            }
+
+            recomputeDistanceRef.run = recomputeDistance
+            distSelector.onChange = { Platform.runLater(recomputeDistance) }
+            spinMaxDist.valueProperty().addListener({ o, ov, nv -> recomputeDistance() })
+            spinBins.valueProperty().addListener({ o, ov, nv -> recomputeDistance() })
+            cbEcdf.selectedProperty().addListener({ o, ov, nv -> recomputeDistance() })
+
+            def btnDistPng = new Button('Export PNG')
+            btnDistPng.setOnAction({ e ->
+                def chooser = new FileChooser()
+                chooser.setTitle('Save distance figure')
+                chooser.setInitialFileName("${imageName}_distance_distribution.png")
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('PNG', '*.png'))
+                def file = chooser.showSaveDialog(qupath.getStage())
+                if (file == null) return
+                snapshotNode(distChart, file)
+                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${file.getName()}")
+            })
+            def btnDistCsv = new Button('Export distances CSV')
+            btnDistCsv.setOnAction({ e ->
+                def exprs = distSelector.expressions()
+                if (state.pairs.isEmpty() || exprs.size() < 2) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Compute a distance distribution first.')
+                    return
+                }
+                def chooser = new FileChooser()
+                chooser.setTitle('Save distances')
+                chooser.setInitialFileName("${imageName}_distances.csv")
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
+                def file = chooser.showSaveDialog(qupath.getStage())
+                if (file == null) return
+                def sb = new StringBuilder('image,phenotype_source,phenotype_target,' +
+                        'source_cell_id,source_x_um,source_y_um,' +
+                        'target_cell_id,target_x_um,target_y_um,distance_um\n')
+                for (def p : state.pairs) {
+                    sb.append(escCsv(imageName)).append(',')
+                            .append(escCsv(exprs[0])).append(',')
+                            .append(escCsv(exprs[1])).append(',')
+                            .append(((PathObject) p[0]).getID()).append(',')
+                            .append(String.format('%.3f', p[3])).append(',')
+                            .append(String.format('%.3f', p[4])).append(',')
+                            .append(((PathObject) p[1]).getID()).append(',')
+                            .append(String.format('%.3f', p[5])).append(',')
+                            .append(String.format('%.3f', p[6])).append(',')
+                            .append(String.format('%.4f', (double) p[2])).append('\n')
+                }
+                file.setText(sb.toString(), 'UTF-8')
+                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${state.pairs.size()} rows")
+            })
+
+            def distControls = new HBox(10,
+                    new Label('Max distance µm (0=none):'), spinMaxDist,
+                    new Label('Bins:'), spinBins, cbEcdf,
+                    btnDistPng, btnDistCsv)
+            distControls.setAlignment(Pos.CENTER_LEFT)
+            def distBox = new VBox(10, distSelector.node, distControls, distChart, labelDistStatus)
+            distBox.setPadding(new Insets(10))
+            def scrollDist = new ScrollPane(distBox)
+            scrollDist.setFitToWidth(true)
+
+            // ---- Proportion tab --------------------------------------------------
+            // One stacked column per annotation (or a single "Whole image" column).
+            // Segments are phenotypes; unmatched cells become "Other" so each bar is 100%.
+
+            def propMarkers = distMarkers
+            def propSelector = new PhenotypeSelector(propMarkers, true, [])
+            if (!propMarkers.isEmpty()) {
+                propSelector.addRow(propMarkers.find { it.equalsIgnoreCase('CD8') } ?: propMarkers[0])
+                if (propMarkers.size() > 1)
+                    propSelector.addRow(propMarkers.find { it.equalsIgnoreCase('CK') } ?: propMarkers[1])
+                if (propMarkers.size() > 2)
+                    propSelector.addRow(propMarkers.find { it.equalsIgnoreCase('PD1') } ?: propMarkers[2])
+            }
+            def propHint = new Label(
+                    'Each column is one annotation from the scope bar above. Phenotypes stack to 100%; ' +
+                            'a cell matching several rows is counted in the first match only. Select multiple ' +
+                            'annotations in QuPath (Ctrl/Cmd-click) to compare them side by side.')
+            propHint.setWrapText(true)
+            propHint.setStyle('-fx-font-size: 11px; -fx-text-fill: #666;')
+
+            def propX = new CategoryAxis()
+            propX.setLabel('Annotation')
+            def propY = new NumberAxis(0, 100, 10)
+            propY.setLabel('% of cells')
+            propY.setAutoRanging(false)
+            def propChart = new StackedBarChart<String, Number>(propX, propY)
+            propChart.setTitle('Proportion analysis')
+            propChart.setAnimated(false)
+            propChart.setPrefHeight(360)
+            propChart.setCategoryGap(12)
+            def labelPropStatus = new Label()
+            labelPropStatus.setWrapText(true)
+
+            def recomputeProportion = {
+                def exprs = propSelector.expressions()
+                state.propRows = []
+                propChart.getData().clear()
+                if (exprs.isEmpty()) {
+                    labelPropStatus.setText('Add at least one phenotype.')
+                    return
+                }
+
+                def anns = state.scopeAnns as List
+                def columns = []   // [label, List<PathObject> cells]
+                if (anns == null || anns.isEmpty()) {
+                    columns.add(['Whole image', detections])
+                } else {
+                    def labels = uniqueAnnotationLabels(anns)
+                    anns.eachWithIndex { PathObject ann, int i ->
+                        columns.add([labels[i], cellsInAnnotation(ann)])
+                    }
+                }
+
+                def parsed = exprs.collect { [expr: it, terms: Pheno.parseExpression(it)] }
+                // One series per phenotype, plus Other
+                def seriesByPheno = [:]
+                parsed.each { p ->
+                    def s = new XYChart.Series<String, Number>()
+                    s.setName(p.expr as String)
+                    seriesByPheno[p.expr] = s
+                }
+                def otherSeries = new XYChart.Series<String, Number>()
+                otherSeries.setName('Other')
+
+                def rows = []
+                int emptyCols = 0
+                for (def col : columns) {
+                    String cat = col[0] as String
+                    def cells = col[1] as List
+                    int total = cells.size()
+                    if (total == 0) {
+                        emptyCols++
+                        parsed.each { p -> seriesByPheno[p.expr].getData().add(new XYChart.Data<String, Number>(cat, 0)) }
+                        otherSeries.getData().add(new XYChart.Data<String, Number>(cat, 0))
+                        continue
+                    }
+                    def counts = [:]
+                    parsed.each { p -> counts[p.expr] = 0 }
+                    int other = 0
+                    for (PathObject det : cells) {
+                        def mk = Pheno.markersOf(det)
+                        def hit = parsed.find { Pheno.matches(mk, it.terms) }
+                        if (hit != null) counts[hit.expr] = (counts[hit.expr] as int) + 1
+                        else other++
+                    }
+                    parsed.each { p ->
+                        int c = counts[p.expr] as int
+                        double pct = 100.0 * c / total
+                        seriesByPheno[p.expr].getData().add(new XYChart.Data<String, Number>(cat, (Number) pct))
+                        rows.add([imageName, cat, p.expr as String, c, total, pct])
+                    }
+                    double otherPct = 100.0 * other / total
+                    otherSeries.getData().add(new XYChart.Data<String, Number>(cat, (Number) otherPct))
+                    rows.add([imageName, cat, 'Other', other, total, otherPct])
+                }
+
+                parsed.each { p -> propChart.getData().add(seriesByPheno[p.expr]) }
+                propChart.getData().add(otherSeries)
+                state.propRows = rows
+
+                def nCols = columns.size()
+                def nCells = columns.collect { (it[1] as List).size() }.sum()
+                labelPropStatus.setText(
+                        "${nCols} column(s) · ${nCells} cells total · phenotypes stacked to 100%" +
+                                (emptyCols ? " · ${emptyCols} empty annotation(s)" : '') +
+                                ((anns == null || anns.isEmpty())
+                                        ? ' · select annotations above to compare regions'
+                                        : ''))
+            }
+
+            recomputeProportionRef.run = recomputeProportion
+            propSelector.onChange = { Platform.runLater(recomputeProportion) }
+
+            def btnPropPng = new Button('Export PNG')
+            btnPropPng.setOnAction({ e ->
+                def chooser = new FileChooser()
+                chooser.setTitle('Save proportion figure')
+                chooser.setInitialFileName("${imageName}_proportions.png")
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('PNG', '*.png'))
+                def file = chooser.showSaveDialog(qupath.getStage())
+                if (file == null) return
+                snapshotNode(propChart, file)
+                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${file.getName()}")
+            })
+            def btnPropCsv = new Button('Export CSV')
+            btnPropCsv.setOnAction({ e ->
+                if (state.propRows.isEmpty()) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Nothing to export yet.')
+                    return
+                }
+                def chooser = new FileChooser()
+                chooser.setTitle('Save proportions')
+                chooser.setInitialFileName("${imageName}_proportions.csv")
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
+                def file = chooser.showSaveDialog(qupath.getStage())
+                if (file == null) return
+                def sb = new StringBuilder('image,annotation,phenotype,count,total,percent\n')
+                for (def r : state.propRows) {
+                    sb.append(escCsv(r[0] as String)).append(',')
+                            .append(escCsv(r[1] as String)).append(',')
+                            .append(escCsv(r[2] as String)).append(',')
+                            .append(r[3]).append(',').append(r[4]).append(',')
+                            .append(String.format('%.4f', r[5] as double)).append('\n')
+                }
+                file.setText(sb.toString(), 'UTF-8')
+                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${file.getName()}")
+            })
+
+            def propBox = new VBox(10, propHint, propSelector.node,
+                    new HBox(8, btnPropPng, btnPropCsv), propChart, labelPropStatus)
+            propBox.setPadding(new Insets(10))
+            def scrollProp = new ScrollPane(propBox)
+            scrollProp.setFitToWidth(true)
+
+            // ---- Cluster tab (optional scimap) -----------------------------------
+
+            def comboPython = new ComboBox<ScimapEnv>()
+            comboPython.setPrefWidth(480)
+            def btnScanPy = new Button('Find Python / scimap')
+            def btnBrowsePy = new Button('…')
+            btnBrowsePy.setTooltip(new javafx.scene.control.Tooltip(
+                    'Pick a python.exe, or a .venv / project folder that contains one.\n' +
+                            'Use this when scimap is in a uv venv the automatic scan misses.'))
+            def progressPy = new ProgressIndicator()
+            progressPy.setPrefSize(22, 22)
+            progressPy.setVisible(false)
+            def labelPyAdvice = new Label(
+                    'Find Python scans conda/uv/PATH. For a project uv venv, click … and select its python.exe.')
+            labelPyAdvice.setWrapText(true)
+            labelPyAdvice.setStyle('-fx-text-fill: #666; -fx-font-size: 11px;')
+
+            def adoptPython = { ScimapEnv env, boolean fromBrowse ->
+                if (env == null) return
+                def items = new ArrayList<>(comboPython.getItems())
+                // Replace any previous entry for the same interpreter
+                items.removeAll { ScimapEnv e ->
+                    try {
+                        return new File(e.path).canonicalPath.equalsIgnoreCase(new File(env.path).canonicalPath)
+                    } catch (Exception ignored) {
+                        return e.path.equalsIgnoreCase(env.path)
+                    }
+                }
+                items.add(0, env)
+                comboPython.getItems().setAll(items)
+                comboPython.getSelectionModel().select(env)
+                ScimapFinder.remember(env.path)
+                if (env.usable) {
+                    labelPyAdvice.setText((fromBrowse ? 'Selected: ' : 'Ready: ') + env.describe())
+                } else {
+                    labelPyAdvice.setText("Selected, but unusable: ${env.describe()}\n" +
+                            "Install scimap into this uv/venv with:\n" +
+                            "  uv pip install --python \"${env.path}\" scimap scanpy anndata matplotlib pandas numpy")
+                }
+            }
+
+            btnScanPy.setOnAction({ e ->
+                progressPy.setVisible(true)
+                btnScanPy.setDisable(true)
+                btnBrowsePy.setDisable(true)
+                labelPyAdvice.setText('Scanning interpreters…')
+                Thread.start {
+                    def envs = ScimapFinder.findAll()
+                    Platform.runLater {
+                        progressPy.setVisible(false)
+                        btnScanPy.setDisable(false)
+                        btnBrowsePy.setDisable(false)
+                        comboPython.getItems().setAll(envs)
+                        def usable = envs.find { it.usable }
+                        if (usable != null) {
+                            adoptPython(usable, false)
+                        } else {
+                            labelPyAdvice.setText(ScimapFinder.advice(envs))
+                        }
+                    }
+                }
+            })
+
+            btnBrowsePy.setOnAction({ e ->
+                def chooser = new FileChooser()
+                chooser.setTitle('Select python.exe from your scimap / uv venv')
+                chooser.getExtensionFilters().addAll(
+                        new FileChooser.ExtensionFilter('Python executable', 'python.exe', 'python', 'python3'),
+                        new FileChooser.ExtensionFilter('All files', '*.*'))
+                // Start near a remembered interpreter if we have one
+                def remembered = java.util.prefs.Preferences.userRoot()
+                        .node('qupath/spatial-figures').get('python', null)
+                if (remembered) {
+                    def parent = new File(remembered).getParentFile()
+                    if (parent?.isDirectory()) chooser.setInitialDirectory(parent)
+                }
+                def picked = chooser.showOpenDialog(qupath.getStage())
+                // Fallback: let the user pick a folder if they cancel the file dialog
+                // and instead want a directory chooser — offered via a second prompt only
+                // when nothing was chosen? Better: also offer directory in one flow.
+                File resolved = null
+                if (picked != null) {
+                    resolved = ScimapFinder.resolvePython(picked)
+                } else {
+                    def dirChooser = new DirectoryChooser()
+                    dirChooser.setTitle('Or select a .venv / project folder')
+                    if (remembered) {
+                        def parent = new File(remembered).getParentFile()?.getParentFile()
+                        if (parent?.isDirectory()) dirChooser.setInitialDirectory(parent)
+                    }
+                    def dir = dirChooser.showDialog(qupath.getStage())
+                    if (dir != null)
+                        resolved = ScimapFinder.resolvePython(dir)
+                }
+                if (resolved == null) {
+                    if (picked != null)
+                        Dialogs.showErrorMessage(PANEL_TITLE,
+                                'That file is not a Python interpreter.\n\nPick …\\\\.venv\\\\Scripts\\\\python.exe')
+                    return
+                }
+                // Remember the project/venv parent so the next automatic scan covers it
+                def root = resolved.getParentFile()
+                if (root?.getName()?.equalsIgnoreCase('Scripts') || root?.getName()?.equalsIgnoreCase('bin'))
+                    root = root.getParentFile()
+                if (root != null) {
+                    ScimapFinder.rememberExtraRoot(root.absolutePath)
+                    if (root.getParentFile() != null)
+                        ScimapFinder.rememberExtraRoot(root.getParentFile().absolutePath)
+                }
+                progressPy.setVisible(true)
+                btnBrowsePy.setDisable(true)
+                labelPyAdvice.setText("Probing ${resolved.absolutePath}…")
+                Thread.start {
+                    def env = ScimapFinder.probe(resolved.absolutePath)
+                    Platform.runLater {
+                        progressPy.setVisible(false)
+                        btnBrowsePy.setDisable(false)
+                        adoptPython(env, true)
+                    }
+                }
+            })
+
+            def comboMethod = new ComboBox<String>()
+            comboMethod.getItems().addAll('phenotype', 'classification', 'leiden')
+            comboMethod.getSelectionModel().select('phenotype')
+            def spinMinClass = new Spinner<Integer>(new SpinnerValueFactory.IntegerSpinnerValueFactory(0, 100000, 50, 10))
+            spinMinClass.setEditable(true)
+            spinMinClass.setPrefWidth(90)
+            spinMinClass.setTooltip(new Tooltip(
+                    'Only for classification mode: merge QuPath combo classes smaller than this into Other.\n' +
+                            '0 = keep every combination.'))
+            def cbUseThr = new CheckBox('Rescale intensities with thresholds')
+            cbUseThr.setSelected(true)
+            def cbUmap = new CheckBox('UMAP')
+            cbUmap.setSelected(true)
+            def cbInteract = new CheckBox('Interaction matrix')
+            cbInteract.setSelected(true)
+            def spinRadius = new Spinner<Double>(new SpinnerValueFactory.DoubleSpinnerValueFactory(5, 500, 30, 5))
+            spinRadius.setEditable(true)
+            spinRadius.setPrefWidth(80)
+            def spinLeiden = new Spinner<Double>(new SpinnerValueFactory.DoubleSpinnerValueFactory(0.05, 2.0, 0.4, 0.05))
+            spinLeiden.setEditable(true)
+            spinLeiden.setPrefWidth(80)
+            def cbWriteBack = new CheckBox("Write cluster to measurement '${CLUSTER_MEAS}'")
+            cbWriteBack.setSelected(true)
+
+            // ---- Phenotype rules (scimap phenotype_workflow) --------------------
+            // Each row: parent population → assign name if marker gates match.
+            // Marker cells: blank | pos | neg | allpos | allneg | anypos | anyneg
+            def GATE_CHOICES = ['', 'pos', 'neg', 'allpos', 'allneg', 'anypos', 'anyneg']
+            def rulesBox = new VBox(4)
+            def rulesRows = []   // List of maps: parentField, nameField, gates[marker]=ComboBox, container
+
+            def ruleHint = new Label(
+                    'Re-gates from intensity using Phenotype Caller thresholds (Data tab; auto-loaded after Apply). ' +
+                            'pos = intensity above that marker’s full threshold (not the ~65% display floor). ' +
+                            'Rules only name typical phenotypes; unmatched cells become Other. ' +
+                            'Prefer this over classification when marker combos explode.')
+            ruleHint.setWrapText(true)
+            ruleHint.setStyle('-fx-font-size: 11px; -fx-text-fill: #666;')
+
+            def addRuleRow = { String parent, String pheno, Map<String, String> gateMap ->
+                def markers = selectedMarkers()
+                def rowBox = new HBox(6)
+                rowBox.setAlignment(Pos.CENTER_LEFT)
+                def parentField = new TextField(parent ?: 'all')
+                parentField.setPrefWidth(90)
+                parentField.setPromptText('From')
+                def nameField = new TextField(pheno ?: '')
+                nameField.setPrefWidth(120)
+                nameField.setPromptText('Assign name')
+                def gates = [:]
+                rowBox.getChildren().addAll(new Label('From'), parentField, new Label('→'), nameField)
+                for (String m : markers) {
+                    def cb = new ComboBox<String>()
+                    cb.getItems().addAll(GATE_CHOICES)
+                    def g = gateMap != null ? gateMap[m] : null
+                    cb.getSelectionModel().select(g ?: '')
+                    cb.setPrefWidth(72)
+                    cb.setPromptText(m)
+                    def lab = new Label(m)
+                    lab.setStyle('-fx-font-size: 10px;')
+                    def cell = new VBox(1, lab, cb)
+                    rowBox.getChildren().add(cell)
+                    gates[m] = cb
+                }
+                def btnDel = new Button('×')
+                btnDel.setOnAction({ e ->
+                    rulesRows.removeAll { it.container.is(rowBox) }
+                    rulesBox.getChildren().remove(rowBox)
+                })
+                rowBox.getChildren().add(btnDel)
+                def row = [parentField: parentField, nameField: nameField, gates: gates, container: rowBox]
+                rulesRows.add(row)
+                rulesBox.getChildren().add(rowBox)
+                return row
+            }
+
+            def clearRules = {
+                rulesRows.clear()
+                rulesBox.getChildren().clear()
+            }
+
+            /** Starter template from currently selected markers — user edits afterwards. */
+            def fillRuleTemplate = {
+                def markers = selectedMarkers()
+                if (markers.isEmpty()) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select markers on the Data tab first.')
+                    return
+                }
+                clearRules()
+                def has = { String... names ->
+                    markers.any { m -> names.any { n -> m.equalsIgnoreCase(n) } }
+                }
+                def pick = { String... names ->
+                    markers.find { m -> names.any { n -> m.equalsIgnoreCase(n) } }
+                }
+                // Broad lineages from "all"
+                if (has('CK', 'PanCK', 'EPCAM', 'EpCAM', 'E-cadherin', 'ECAD')) {
+                    def m = pick('CK', 'PanCK', 'EPCAM', 'EpCAM', 'E-cadherin', 'ECAD')
+                    addRuleRow('all', 'Tumor', [(m): 'pos'])
+                }
+                if (has('CD45'))
+                    addRuleRow('all', 'Immune', [(pick('CD45')): 'pos'])
+                if (has('CD8'))
+                    addRuleRow('all', 'T cells', [(pick('CD8')): 'pos'])
+                if (has('CD68', 'CD163')) {
+                    def m = pick('CD68', 'CD163')
+                    addRuleRow('all', 'Macrophages', [(m): 'pos'])
+                }
+                if (has('FoxP3', 'FOXP3'))
+                    addRuleRow('all', 'Treg', [(pick('FoxP3', 'FOXP3')): 'pos'])
+                // Nested refinements (only if parent exists)
+                def parents = rulesRows.collect { it.nameField.getText()?.trim() }.findAll { it }
+                if (parents.contains('T cells') && has('PD1', 'PD-1'))
+                    addRuleRow('T cells', 'PD1+ T', [(pick('PD1', 'PD-1')): 'pos'])
+                if (parents.contains('Tumor') && has('PDL1', 'PD-L1', 'CD274'))
+                    addRuleRow('Tumor', 'PDL1+ Tumor', [(pick('PDL1', 'PD-L1', 'CD274')): 'pos'])
+                if (rulesRows.isEmpty()) {
+                    // Generic one-row-per-marker fallback so the table is never blank
+                    markers.each { m -> addRuleRow('all', m + '+', [(m): 'pos']) }
+                }
+                Dialogs.showInfoNotification(PANEL_TITLE,
+                        "Filled ${rulesRows.size()} starter rule(s). Unmatched cells become Other after Run.")
+            }
+
+            def collectRulesCsv = {
+                def markers = selectedMarkers()
+                def sb = new StringBuilder()
+                sb.append('parent,phenotype')
+                markers.each { sb.append(',').append(it) }
+                sb.append('\n')
+                int kept = 0
+                for (def row : rulesRows) {
+                    def parent = row.parentField.getText()?.trim()
+                    def pheno = row.nameField.getText()?.trim()
+                    if (!parent || !pheno) continue
+                    sb.append(escCsv(parent)).append(',').append(escCsv(pheno))
+                    for (String m : markers) {
+                        def cb = row.gates[m]
+                        def g = cb != null ? (cb.getValue() ?: '') : ''
+                        sb.append(',').append(g)
+                    }
+                    sb.append('\n')
+                    kept++
+                }
+                return [csv: sb.toString(), n: kept]
+            }
+
+            def loadRulesCsv = { File file ->
+                def lines = file.readLines('UTF-8').findAll { it.trim() }
+                if (lines.size() < 2) return
+                def header = lines[0].split(',', -1).collect { it.replace('"', '').trim() }
+                if (header.size() < 2) return
+                def markerCols = header.size() > 2 ? header[2..-1] : []
+                clearRules()
+                for (int i = 1; i < lines.size(); i++) {
+                    def parts = lines[i].split(',', -1).collect { it.replace('"', '').trim() }
+                    if (parts.size() < 2) continue
+                    def gateMap = [:]
+                    markerCols.eachWithIndex { String m, int j ->
+                        def val = (j + 2) < parts.size() ? parts[j + 2] : ''
+                        if (val) gateMap[m] = val
+                    }
+                    // Align to currently selected markers (extra CSV markers ignored)
+                    def aligned = [:]
+                    selectedMarkers().each { m ->
+                        def hit = gateMap.find { k, v -> k.equalsIgnoreCase(m) }
+                        if (hit != null) aligned[m] = hit.value
+                    }
+                    addRuleRow(parts[0], parts[1], aligned)
+                }
+            }
+
+            def btnFillTemplate = new Button('Fill starter template')
+            btnFillTemplate.setOnAction({ e -> fillRuleTemplate() })
+            def btnAddRule = new Button('+ Add rule')
+            btnAddRule.setOnAction({ e -> addRuleRow('all', '', [:]) })
+            def btnExportRules = new Button('Export rules CSV')
+            btnExportRules.setOnAction({ e ->
+                def packed = collectRulesCsv()
+                if ((packed.n as int) == 0) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Add at least one complete rule (From + Assign).')
+                    return
+                }
+                def chooser = new FileChooser()
+                chooser.setTitle('Save phenotype_workflow.csv')
+                chooser.setInitialFileName('phenotype_workflow.csv')
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
+                def file = chooser.showSaveDialog(qupath.getStage())
+                if (file == null) return
+                file.setText(packed.csv as String, 'UTF-8')
+                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${packed.n} rules")
+            })
+            def btnImportRules = new Button('Import rules CSV')
+            btnImportRules.setOnAction({ e ->
+                def chooser = new FileChooser()
+                chooser.setTitle('Load phenotype_workflow.csv')
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
+                def file = chooser.showOpenDialog(qupath.getStage())
+                if (file == null) return
+                try {
+                    loadRulesCsv(file)
+                    comboMethod.getSelectionModel().select('phenotype')
+                    Dialogs.showInfoNotification(PANEL_TITLE, "Loaded ${rulesRows.size()} rules")
+                } catch (Exception ex) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, ex.message ?: ex.toString())
+                }
+            })
+
+            def rulesScroll = new ScrollPane(rulesBox)
+            rulesScroll.setFitToWidth(true)
+            rulesScroll.setPrefHeight(160)
+            def rulesPanel = new VBox(6,
+                    ruleHint,
+                    new HBox(8, btnFillTemplate, btnAddRule, btnImportRules, btnExportRules),
+                    rulesScroll)
+            rulesPanel.setPadding(new Insets(4, 0, 4, 0))
+
+            def syncRulesEnabled = {
+                boolean on = comboMethod.getValue() == 'phenotype'
+                rulesPanel.setDisable(!on)
+                rulesPanel.setOpacity(on ? 1.0 : 0.45)
+            }
+            comboMethod.valueProperty().addListener({ o, ov, nv -> syncRulesEnabled() })
+            syncRulesEnabled()
+
+            def logArea = new TextArea()
+            logArea.setEditable(false)
+            logArea.setPrefRowCount(12)
+            logArea.setWrapText(true)
+            def previewBox = new HBox(8)
+            previewBox.setPrefHeight(220)
+            def btnRunCluster = new Button('Run scimap figures')
+            def btnOpenOut = new Button('Open output folder')
+            btnOpenOut.setDisable(true)
+
+            def appendLog = { String line ->
+                Platform.runLater {
+                    logArea.appendText(line + '\n')
+                }
+            }
+
+            def findScimapScript = {
+                def prefs = java.util.prefs.Preferences.userRoot().node('qupath/spatial-figures')
+                def remembered = prefs.get('scimap_script', null)
+                if (remembered && new File(remembered).isFile()) return new File(remembered)
+                def guesses = [
+                        new File('spatial-figures/scimap_run.py'),
+                        new File('scimap_run.py'),
+                        new File(System.getProperty('user.dir'), 'spatial-figures/scimap_run.py'),
+                        new File(System.getProperty('user.dir'), 'scimap_run.py')
+                ]
+                def hit = guesses.find { it.isFile() }
+                if (hit != null) {
+                    ScimapFinder.rememberScript(hit.absolutePath)
+                    return hit
+                }
+                return null
+            }
+
+            btnRunCluster.setOnAction({ e ->
+                if (!state.running.compareAndSet(false, true)) return
+                def env = comboPython.getSelectionModel().getSelectedItem()
+                if (env == null || !env.usable) {
+                    state.running.set(false)
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select a usable Python with scimap first.')
+                    return
+                }
+                def markers = selectedMarkers()
+                if (markers.isEmpty()) {
+                    state.running.set(false)
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select markers on the Data tab first.')
+                    return
+                }
+                def method = comboMethod.getValue()
+                def packedRules = collectRulesCsv()
+                if (method == 'phenotype' && (packedRules.n as int) == 0) {
+                    state.running.set(false)
+                    Dialogs.showErrorMessage(PANEL_TITLE,
+                            'Label source is phenotype, but no rules are filled.\n\n' +
+                                    'Click Fill starter template, then edit From / Assign / marker gates.')
+                    return
+                }
+                if (method == 'phenotype' && (state.thresholdsFile == null || !(state.thresholdsFile as File).isFile())) {
+                    state.running.set(false)
+                    Dialogs.showErrorMessage(PANEL_TITLE,
+                            'Phenotype mode needs thresholds from Phenotype Caller.\n\n' +
+                                    '1) Phenotype Caller → set gates → Apply classifications\n' +
+                                    '   (auto-saves phenotype_thresholds.csv next to the image entry)\n' +
+                                    '2) Data tab → Find from project (or reopen this panel to auto-load)\n' +
+                                    '3) Keep “Rescale intensities with thresholds” checked\n\n' +
+                                    'Or Load thresholds CSV… if you already have one.')
+                    return
+                }
+                if (method == 'phenotype' && !cbUseThr.isSelected()) {
+                    state.running.set(false)
+                    Dialogs.showErrorMessage(PANEL_TITLE,
+                            'Phenotype mode needs “Rescale intensities with thresholds” checked,\n' +
+                                    'otherwise almost every cell looks marker-positive at gate 0.5.')
+                    return
+                }
+                def script = findScimapScript()
+                if (script == null) {
+                    def chooser = new FileChooser()
+                    chooser.setTitle('Locate scimap_run.py (ships next to this script)')
+                    chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('Python', '*.py'))
+                    script = chooser.showOpenDialog(qupath.getStage())
+                    if (script == null) {
+                        state.running.set(false)
+                        return
+                    }
+                    ScimapFinder.rememberScript(script.absolutePath)
+                }
+
+                def dirChooser = new DirectoryChooser()
+                dirChooser.setTitle('Choose output folder for figures')
+                def outDir = dirChooser.showDialog(qupath.getStage())
+                if (outDir == null) {
+                    state.running.set(false)
+                    return
+                }
+
+                logArea.clear()
+                previewBox.getChildren().clear()
+                btnRunCluster.setDisable(true)
+                ScimapFinder.remember(env.path)
+
+                Thread.start {
+                    try {
+                        def work = File.createTempFile('spatial-figures-', '')
+                        work.delete()
+                        work.mkdirs()
+                        def table = buildCellTable(markers, compartmentMap())
+                        writeCsvTable(new File(work, 'cells.csv'), table.header as List, table.rows as List)
+                        if (state.thresholdsFile != null && (state.thresholdsFile as File).isFile()) {
+                            new File(work, 'thresholds.csv').setText(
+                                    (state.thresholdsFile as File).getText('UTF-8'), 'UTF-8')
+                        } else {
+                            new File(work, 'thresholds.csv').setText(
+                                    'marker,compartment,measurement,threshold,log_scale,positive,total\n', 'UTF-8')
+                        }
+                        // Always write workflow so the user can re-use it; required for phenotype mode
+                        new File(work, 'phenotype_workflow.csv').setText(packedRules.csv as String, 'UTF-8')
+                        new File(outDir, 'phenotype_workflow.csv').setText(packedRules.csv as String, 'UTF-8')
+
+                        def params = new StringBuilder()
+                        params.append('outdir|').append(outDir.absolutePath).append('\n')
+                        params.append('markers|').append(markers.join(',')).append('\n')
+                        params.append('use_thresholds|').append(cbUseThr.isSelected() ? '1' : '0').append('\n')
+                        params.append('do_umap|').append(cbUmap.isSelected() ? '1' : '0').append('\n')
+                        params.append('do_interaction|').append(cbInteract.isSelected() ? '1' : '0').append('\n')
+                        params.append('method|').append(method).append('\n')
+                        params.append('min_class_count|').append(spinMinClass.getValue()).append('\n')
+                        params.append('radius_um|').append(spinRadius.getValue()).append('\n')
+                        params.append('leiden_resolution|').append(spinLeiden.getValue()).append('\n')
+                        params.append('label_key|phenotype\n')
+                        new File(work, 'params.txt').setText(params.toString(), 'UTF-8')
+
+                        appendLog("Work dir: ${work.absolutePath}")
+                        appendLog("Output: ${outDir.absolutePath}")
+                        appendLog("Python: ${env.path}")
+                        appendLog("Method: ${method}" + (method == 'phenotype' ? " (${packedRules.n} rules)" : ''))
+                        def (int rc, String out) = ScimapFinder.run(
+                                [env.path, script.absolutePath, work.absolutePath], 3600,
+                                { line -> appendLog(line as String) })
+                        appendLog("Exit code: ${rc}")
+
+                        Platform.runLater {
+                            state.lastOutDir = outDir
+                            btnOpenOut.setDisable(false)
+                            // Preview available PNGs
+                            ['heatmap.png', 'spatial_phenotype.png', 'umap.png', 'interaction.png'].each { name ->
+                                def f = new File(outDir, name)
+                                if (!f.isFile()) return
+                                try {
+                                    def img = new javafx.scene.image.Image(f.toURI().toString(), 200, 200, true, true)
+                                    def iv = new ImageView(img)
+                                    iv.setFitWidth(200)
+                                    iv.setPreserveRatio(true)
+                                    previewBox.getChildren().add(new VBox(2, new Label(name), iv))
+                                } catch (Exception ignored) {}
+                            }
+                            if (rc == 0 && cbWriteBack.isSelected()) {
+                                try {
+                                    def labels = new File(outDir, 'cluster_labels.csv')
+                                    if (labels.isFile()) {
+                                        def map = new LinkedHashMap<String, String>()
+                                        def lines = labels.readLines('UTF-8')
+                                        for (int i = 1; i < lines.size(); i++) {
+                                            def line = lines[i]
+                                            def comma = line.indexOf(',')
+                                            if (comma < 0) continue
+                                            def id = line.substring(0, comma).replace('"', '').trim()
+                                            def lab = line.substring(comma + 1).replace('"', '').trim()
+                                            map.put(id, lab)
+                                        }
+                                        // Never call Groovy .unique() on map.values() — that view is
+                                        // unmodifiable and throws UnsupportedOperationException.
+                                        def uniq = new ArrayList<String>(new TreeSet<String>(map.values()))
+                                        def ordinal = new LinkedHashMap<String, Double>()
+                                        uniq.eachWithIndex { String lab, int i ->
+                                            ordinal.put(lab, (i + 1) as double)
+                                        }
+                                        int n = 0
+                                        for (PathObject det : detections) {
+                                            def lab = map.get(det.getID().toString())
+                                            if (lab == null) continue
+                                            det.getMeasurementList().put(CLUSTER_MEAS, ordinal.get(lab) as double)
+                                            n++
+                                        }
+                                        viewer.getHierarchy().fireHierarchyChangedEvent(null)
+                                        try {
+                                            def legend = new File(outDir, 'cluster_legend.csv')
+                                            def counts = new LinkedHashMap<String, Integer>()
+                                            for (String lab : map.values())
+                                                counts.put(lab, (counts.get(lab) ?: 0) + 1)
+                                            def sb = new StringBuilder('ordinal,cluster,n_cells_in_writeback\n')
+                                            for (String lab : uniq) {
+                                                sb.append(ordinal.get(lab) as int).append(',')
+                                                        .append(escCsv(lab)).append(',')
+                                                        .append(counts.get(lab) ?: 0).append('\n')
+                                            }
+                                            legend.setText(sb.toString(), 'UTF-8')
+                                        } catch (Exception ignored) {}
+                                        appendLog("Wrote '${CLUSTER_MEAS}' on ${n} cells (ordinal 1..${uniq.size()}).")
+                                        appendLog("Legend: ${uniq.collect { "${ordinal.get(it) as int}=${it}" }.join(', ')}")
+                                        appendLog('Name phenotypes from heatmap.png / cluster_summary.csv — QuPath combo classes are often too fine-grained; rare ones are merged to Other when Min cells/class > 0.')
+                                    }
+                                } catch (Exception wbEx) {
+                                    appendLog("WARN|write-back failed: ${wbEx.message}")
+                                    wbEx.printStackTrace()
+                                }
+                            }
+                            if (rc == 0)
+                                Dialogs.showInfoNotification(PANEL_TITLE, "Figures written to ${outDir.getName()}")
+                            else
+                                Dialogs.showErrorMessage(PANEL_TITLE, "scimap run failed (exit ${rc}). See the log.")
+                        }
+                    } catch (Exception ex) {
+                        appendLog("ERROR: ${ex.message}")
+                        Platform.runLater {
+                            Dialogs.showErrorMessage(PANEL_TITLE, ex.message ?: ex.toString())
+                        }
+                    } finally {
+                        state.running.set(false)
+                        Platform.runLater { btnRunCluster.setDisable(false) }
+                    }
+                }
+            })
+
+            btnOpenOut.setOnAction({ e ->
+                if (state.lastOutDir == null) return
+                try {
+                    java.awt.Desktop.getDesktop().open(state.lastOutDir as File)
+                } catch (Exception ex) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, ex.message)
+                }
+            })
+
+            def clusterBox = new VBox(10,
+                    new HBox(8, btnScanPy, btnBrowsePy, progressPy),
+                    comboPython,
+                    labelPyAdvice,
+                    new Separator(),
+                    new HBox(10, new Label('Label source:'), comboMethod,
+                            new Label('Min cells/class:'), spinMinClass,
+                            new Label('Leiden res:'), spinLeiden,
+                            new Label('Interaction radius µm:'), spinRadius),
+                    new HBox(10, cbUseThr, cbUmap, cbInteract, cbWriteBack),
+                    new Label('phenotype = your marker rules (recommended). classification = QuPath combo classes. leiden = unsupervised.'),
+                    rulesPanel,
+                    new HBox(8, btnRunCluster, btnOpenOut),
+                    logArea,
+                    new Label('Previews'),
+                    new ScrollPane(previewBox))
+            clusterBox.setPadding(new Insets(10))
+            VBox.setVgrow(logArea, Priority.ALWAYS)
+            def scrollCluster = new ScrollPane(clusterBox)
+            scrollCluster.setFitToWidth(true)
+
+            // Starter rules so the table is not empty on first open
+            try { fillRuleTemplate() } catch (Exception ignored) {}
+
+            // ---- Tabs + stage ----------------------------------------------------
+
+            def tabs = new TabPane()
+            tabs.getTabs().addAll(
+                    new Tab('Data', scrollData),
+                    new Tab('Distance', scrollDist),
+                    new Tab('Proportion', scrollProp),
+                    new Tab('Cluster (scimap)', scrollCluster))
+            tabs.getTabs().each { it.setClosable(false) }
+
+            labelStatus.setText(
+                    'Follow selection (above) links Distance / Proportion to annotations clicked in QuPath. ' +
+                            'Data / Distance / Proportion need no Python; Cluster needs scimap.')
+
+            def root = new VBox(8, scopeBar, new Separator(), tabs, labelStatus)
+            root.setPadding(new Insets(8))
+            VBox.setVgrow(tabs, Priority.ALWAYS)
+
+            def stage = new Stage()
+            stage.setTitle(PANEL_TITLE)
+            stage.setScene(new Scene(root, 920, 740))
+            stage.setOnHidden({
+                try {
+                    viewer.getHierarchy().getSelectionModel()
+                            .removePathObjectSelectionListener(selectionListener)
+                } catch (Exception ignored) {}
+            })
+            stage.show()
+
+            // Seed scope from whatever is already selected, then draw charts
+            refreshScopeFromSelection()
+        }
+    }
+}

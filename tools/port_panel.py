@@ -17,9 +17,28 @@ script version and the panel picks the fix up.
 
 Usage: python port_panel.py <source.groovy> <PanelClassName> <output.groovy>
 """
-import io, re, sys
+import io, os, re, sys
 
-PACKAGE = 'qupath.ext.spatialtoolkit.panels'
+SOURCE_ROOT = os.path.join('src', 'main', 'groovy')
+
+
+def package_for(out_path):
+    """Derive the package from where the file is being written.
+
+    Each panel gets its own package. The scripts were standalone, so several
+    carry their own copy of Pheno, PhenotypeSelector and SpatialGrid -- and
+    those copies have drifted apart, so merging them into one package would
+    quietly change behaviour. Keeping them separate preserves exactly what each
+    panel does today; unifying them is a separate job that needs each class
+    compared on its own.
+    """
+    full = os.path.abspath(out_path).replace('\\', '/')
+    root = SOURCE_ROOT.replace('\\', '/')
+    idx = full.rfind(root + '/')
+    if idx < 0:
+        raise SystemExit('output must live under %s' % SOURCE_ROOT)
+    rel = full[idx + len(root) + 1:]
+    return os.path.dirname(rel).replace('/', '.')
 
 
 def strip_literals(line):
@@ -47,9 +66,35 @@ def strip_literals(line):
     return ''.join(out)
 
 
+def triple_quoted_lines(lines):
+    """Line numbers (0-based) that sit inside a ''' or \"\"\" block.
+
+    These scripts embed Python probes in triple-quoted strings. That text can
+    contain anything -- a line starting with `import`, an unmatched brace -- and
+    treating it as Groovy would quietly corrupt both the string and whatever it
+    was mistaken for. Nothing in here is currently harmful, but the port runs
+    again every time a script changes, so it should not depend on that.
+    """
+    inside = set()
+    open_tok = None
+    for i, line in enumerate(lines):
+        if open_tok:
+            inside.add(i)
+            if open_tok in line:
+                open_tok = None
+            continue
+        for tok in ("'''", '"""'):
+            first = line.find(tok)
+            if first >= 0 and line.count(tok) % 2 == 1:
+                open_tok = tok
+                break
+    return inside
+
+
 def split_script(src):
     """Return (header_comment, imports, constants, classes, body)."""
     lines = src.split('\n')
+    in_string = triple_quoted_lines(lines)
     imports, constants, classes, body = [], [], [], []
     header = []
 
@@ -63,6 +108,15 @@ def split_script(src):
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+
+        # inside an embedded string: never Groovy, so pass it through untouched
+        if i in in_string:
+            seen_code = True
+            body.extend(pending)
+            pending = []
+            body.append(line)
+            i += 1
+            continue
 
         # leading file comment, before anything else
         if not seen_code and (in_block_comment or stripped.startswith('/*')):
@@ -92,12 +146,16 @@ def split_script(src):
             seen_code = True
             block, d = list(pending), 0
             pending = []
+            opened = False
             while i < len(lines):
                 block.append(lines[i])
-                clean = strip_literals(lines[i])
-                d += clean.count('{') - clean.count('}')
+                if i not in in_string:
+                    clean = strip_literals(lines[i])
+                    if '{' in clean:
+                        opened = True
+                    d += clean.count('{') - clean.count('}')
                 i += 1
-                if d <= 0 and '{' in ''.join(strip_literals(x) for x in block):
+                if opened and d <= 0:
                     break
             classes.append('\n'.join(block))
             continue
@@ -122,6 +180,7 @@ def split_script(src):
 
 def main():
     src_path, class_name, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+    package = package_for(out_path)
     src = io.open(src_path, encoding='utf-8').read()
     header, imports, constants, classes, body = split_script(src)
 
@@ -131,8 +190,28 @@ def main():
     body_text = re.sub(r'\bdef\s+qupath\s*=\s*getQuPath\(\)', 'def qupath = gui', body_text)
     body_text = re.sub(r'(?<![\w.])getQuPath\(\)', 'gui', body_text)
 
-    # `state = [...]` is another script binding; make it a local
-    body_text = re.sub(r'^(\s*)state\s*=\s*\[', r'\1def state = [', body_text, count=1, flags=re.M)
+    # Lowercase bare assignments (state = [...]) are script bindings too, and
+    # need a def once they live in a method. Only the first mention gets one,
+    # and only when the name is never def'd elsewhere -- otherwise adding def to
+    # a reassignment would silently create a second variable.
+    body_lines_raw = body_text.split('\n')
+    in_str = triple_quoted_lines(body_lines_raw)
+    declared = set()
+    for j, l in enumerate(body_lines_raw):
+        if j not in in_str:
+            declared.update(re.findall(r'\bdef\s+([a-z]\w*)\s*=', l))
+    bound = set()
+    for j, l in enumerate(body_lines_raw):
+        if j in in_str:
+            continue
+        m = re.match(r'^([a-z]\w*)\s*=(?!=)', l)
+        if m and m.group(1) not in declared and m.group(1) not in bound:
+            bound.add(m.group(1))
+            body_lines_raw[j] = 'def ' + l
+    body_text = '\n'.join(body_lines_raw)
+
+    if bound:
+        print('  script bindings given a def: %s' % ', '.join(sorted(bound)))
 
     # trim blank lines at both ends, then indent into the method
     body_lines = body_text.split('\n')
@@ -140,7 +219,21 @@ def main():
         body_lines.pop(0)
     while body_lines and not body_lines[-1].strip():
         body_lines.pop()
-    indented = '\n'.join(('        ' + l if l.strip() else '') for l in body_lines)
+
+    # Indent into the method body -- but not the contents of a triple-quoted
+    # string. Those hold Python, where a shifted line is an IndentationError,
+    # and the failure would only appear when a user clicks the button that runs
+    # the probe.
+    protect = triple_quoted_lines(body_lines)
+    out_lines = []
+    for j, l in enumerate(body_lines):
+        if j in protect:
+            out_lines.append(l)
+        elif l.strip():
+            out_lines.append('        ' + l)
+        else:
+            out_lines.append('')
+    indented = '\n'.join(out_lines)
 
     const_fields = []
     for c in constants:
@@ -153,7 +246,7 @@ def main():
         imports.append('import qupath.lib.gui.QuPathGUI')
 
     parts = []
-    parts.append('package %s' % PACKAGE)
+    parts.append('package %s' % package)
     parts.append('')
     if header:
         parts.append('\n'.join(header))
@@ -175,7 +268,8 @@ def main():
 
     io.open(out_path, 'w', encoding='utf-8', newline='\n').write('\n'.join(parts) + '\n')
 
-    print('ported %s -> %s' % (src_path, out_path))
+    print('ported %-34s -> %-28s [%s]'
+          % (src_path.split('/')[-1], out_path.split('/')[-1], package))
     print('  imports %d | constants %d | classes %d | body %d lines'
           % (len(imports), len(const_fields), len(classes), len(body_lines)))
 
