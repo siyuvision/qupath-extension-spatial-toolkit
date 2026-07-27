@@ -15,7 +15,6 @@ package qupath.ext.spatialtoolkit.panels.instanseg
  */
 
 import javafx.application.Platform
-import javafx.concurrent.Task
 import javafx.geometry.Insets
 import javafx.scene.Scene
 import javafx.scene.control.Button
@@ -35,8 +34,6 @@ import javafx.scene.layout.VBox
 import javafx.stage.Stage
 import javafx.stage.Window
 
-import ai.djl.engine.Engine
-
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
@@ -46,6 +43,7 @@ import java.nio.file.Path
 // here would simply not compile.
 import qupath.ext.instanseg.core.InstanSeg
 import qupath.ext.instanseg.core.InstanSegModel
+import qupath.ext.spatialtoolkit.DjlSupport
 import qupath.fx.dialogs.Dialogs
 import qupath.lib.gui.QuPathGUI
 import qupath.lib.gui.TaskRunnerFX
@@ -78,25 +76,6 @@ class InstanSegPanel {
         def dir = Path.of(System.getProperty('user.home'), 'QuPath', 'v0.7', 'instanseg', 'downloaded')
         Files.createDirectories(dir)
         return dir
-    }
-
-    /** GPU when DJL reports one, otherwise CPU. Reported, never assumed. */
-    private static String describeDevice() {
-        try {
-            def engine = Engine.getEngine('PyTorch')
-            int n = engine.getGpuCount()
-            return n > 0 ? "GPU (${n} 个可用)" : 'CPU'
-        } catch (Throwable t) {
-            return "引擎不可用: ${t.getMessage()}"
-        }
-    }
-
-    private static boolean hasGpu() {
-        try {
-            return Engine.getEngine('PyTorch').getGpuCount() > 0
-        } catch (Throwable ignored) {
-            return false
-        }
     }
 
     static void show(QuPathGUI gui) {
@@ -141,14 +120,17 @@ class InstanSegPanel {
                 Math.min(4, Runtime.getRuntime().availableProcessors()), 1))
         spinThreads.setPrefWidth(90)
 
+        // Left enabled and unresolved for now: loading the engine can take a
+        // moment and must not block the panel from opening. A background probe
+        // settles it, and the run falls back to CPU if no GPU turns up.
         def cbGpu = new CheckBox('Use GPU')
-        cbGpu.setSelected(hasGpu())
-        cbGpu.setDisable(!hasGpu())
+        cbGpu.setSelected(true)
+        cbGpu.setDisable(true)
         def cbMeasure = new CheckBox('Measure intensities after segmenting')
         cbMeasure.setSelected(true)
         def cbNucleusOnly = new CheckBox('Nuclei only (不生成细胞边界)')
 
-        def labelDevice = new Label("推理设备: ${describeDevice()}")
+        def labelDevice = new Label('推理设备: 检测中…')
         def labelStatus = new Label('')
         labelStatus.setStyle('-fx-font-weight: bold;')
 
@@ -166,6 +148,27 @@ class InstanSegPanel {
 
         def btnRun = new Button('Segment selected region')
         btnRun.setMaxWidth(Double.MAX_VALUE)
+
+        // Settle the engine off the UI thread. Loading the native libraries
+        // takes a few seconds the first time, and doing it inline would make the
+        // panel look frozen on open.
+        def probe = {
+            String text = DjlSupport.describe()
+            int gpus = DjlSupport.gpuCount()
+            String reason = DjlSupport.failureReason()
+            Platform.runLater {
+                labelDevice.setText("推理设备: ${text}")
+                cbGpu.setDisable(gpus == 0)
+                cbGpu.setSelected(gpus > 0)
+                if (reason != null) {
+                    log.appendText("引擎不可用: ${reason}\n")
+                    log.appendText('CPU 也无法使用时，去 QuPath 菜单 Extensions > Deep Java Library 点 Check / Download。\n')
+                }
+            }
+        }
+        def probeThread = new Thread(probe as Runnable, 'instanseg-probe')
+        probeThread.setDaemon(true)
+        probeThread.start()
 
         btnRun.setOnAction({ e ->
             def picked = listChannels.getSelectionModel().getSelectedIndices().toList()
@@ -201,67 +204,85 @@ class InstanSegPanel {
             btnRun.setDisable(true)
             log.clear()
 
-            def task = new Task<String>() {
-                @Override
-                protected String call() throws Exception {
-                    say("Step 1/3 — 准备模型 ${spec.name}")
+            // A plain thread with closures, deliberately not an anonymous Task
+            // subclass: Groovy compiles an anonymous inner class declared inside
+            // a static method so that it expects an enclosing instance, and
+            // there is none, so it throws ClassCastException at run time saying
+            // a Class cannot be cast to this panel.
+            boolean useGpu = cbGpu.isSelected()
+            boolean measure = cbMeasure.isSelected()
+            boolean nucleusOnly = cbNucleusOnly.isSelected()
+            int tileDims = spinTile.getValue()
+            int nThreads = spinThreads.getValue()
+
+            def work = {
+                def cleanUp = {
+                    if (wholeImage)
+                        Platform.runLater { hierarchy.removeObject(targets[0], true) }
+                }
+                try {
+                    say("Step 1/4 — 检查推理引擎")
+                    setStatus('检查 PyTorch 引擎…')
+                    if (!DjlSupport.ensureEngine())
+                        throw new IllegalStateException(DjlSupport.failureReason())
+                    say("  ${DjlSupport.describe()}")
+
+                    say("Step 2/4 — 准备模型 ${spec.name}")
                     setStatus('检查模型…')
                     def model = InstanSegModel.fromURL(
                             spec.name as String, spec.version as String, new URL(spec.url as String))
                     long t0 = System.currentTimeMillis()
                     // First run fetches roughly 15 MB; afterwards this only verifies.
                     model.checkIfDownloaded(modelDir(), true)
-                    say("  模型就绪 (${(System.currentTimeMillis() - t0) / 1000.0} s): ${model.getPath().orElse(null)}")
+                    say("  模型就绪 (${(System.currentTimeMillis() - t0) / 1000.0} s)")
                     if (!model.isValid())
                         throw new IllegalStateException('模型下载后仍然无效，请检查网络或磁盘空间。')
 
-                    boolean gpu = cbGpu.isSelected() && hasGpu()
-                    say("Step 2/3 — 分割 (${gpu ? 'GPU' : 'CPU'}, ${targets.size()} 个区域)")
+                    boolean gpu = useGpu && DjlSupport.gpuCount() > 0
+                    say("Step 3/4 — 分割 (${gpu ? 'GPU' : 'CPU'}, ${targets.size()} 个区域)")
                     setStatus('分割中，进度见 QuPath 的进度窗口…')
 
                     def builder = InstanSeg.builder()
                             .model(model)
                             .device(gpu ? 'gpu' : 'cpu')
                             .inputChannelIndices(picked.collect { it as Integer })
-                            .tileDims(spinTile.getValue())
-                            .nThreads(spinThreads.getValue())
-                            .makeMeasurements(cbMeasure.isSelected())
-                            .taskRunner(new TaskRunnerFX(gui, spinThreads.getValue()))
-                    builder = cbNucleusOnly.isSelected() ? builder.outputDetections() : builder.outputCells()
+                            .tileDims(tileDims)
+                            .nThreads(nThreads)
+                            .makeMeasurements(measure)
+                            .taskRunner(new TaskRunnerFX(gui, nThreads))
+                    builder = nucleusOnly ? builder.outputDetections() : builder.outputCells()
 
                     long t1 = System.currentTimeMillis()
                     def results = builder.build().detectObjects(current, targets)
                     double secs = (System.currentTimeMillis() - t1) / 1000.0
 
-                    say("Step 3/3 — 完成")
+                    cleanUp()
+                    say('Step 4/4 — 完成')
                     say("  分块 ${results.nTilesProcessed()} 个，失败 ${results.nTilesFailed()} 个")
                     if (results.nTilesFailed() > 0)
                         say('  有分块失败，通常是显存不足；调小 tile size 或改用 CPU 再试。')
-                    return "检出 ${results.nObjectsDetected()} 个对象，用时 ${secs} s"
+                    String summary = "检出 ${results.nObjectsDetected()} 个对象，用时 ${secs} s"
+                    setStatus(summary)
+                    say(summary)
+                    say(measure
+                            ? '已带强度测量，可以直接打开 Phenotype caller。'
+                            : '未测强度。Phenotype caller 需要强度，可用 Cellpose bridge 的 Measure existing cells 补上。')
+                } catch (Throwable ex) {
+                    cleanUp()
+                    setStatus('失败')
+                    say("错误: ${ex.getMessage() ?: ex}")
+                    String s = ex.toString()
+                    if (s.contains('native library') || s.contains('UnsatisfiedLink'))
+                        say('PyTorch 原生库加载失败。QuPath 菜单 Extensions > Deep Java Library 里点 Check / Download。')
+                    if (s.contains('CUDA out of memory') || s.contains('cuda'))
+                        say('显存不足时可以调小 tile size，或取消 Use GPU 改用 CPU。')
+                } finally {
+                    Platform.runLater { btnRun.setDisable(false) }
                 }
             }
-            task.setOnSucceeded({ ev ->
-                if (wholeImage)
-                    hierarchy.removeObject(targets[0], true)
-                setStatus(task.getValue() as String)
-                say(task.getValue() as String)
-                if (cbMeasure.isSelected())
-                    say('已带强度测量，可以直接打开 Phenotype caller。')
-                else
-                    say('未测强度。Phenotype caller 需要强度，可用 Cellpose bridge 的 Measure existing cells 补上。')
-                btnRun.setDisable(false)
-            })
-            task.setOnFailed({ ev ->
-                if (wholeImage)
-                    hierarchy.removeObject(targets[0], true)
-                def ex = task.getException()
-                setStatus('失败')
-                say("错误: ${ex}")
-                if (ex?.toString()?.contains('native library') || ex?.toString()?.contains('UnsatisfiedLink'))
-                    say('PyTorch 原生库加载失败。QuPath 的 Extensions > Deep Java Library 里可以下载对应引擎。')
-                btnRun.setDisable(false)
-            })
-            new Thread(task, 'instanseg-run').start()
+            def thread = new Thread(work as Runnable, 'instanseg-run')
+            thread.setDaemon(true)
+            thread.start()
         })
 
         def grid = new GridPane()

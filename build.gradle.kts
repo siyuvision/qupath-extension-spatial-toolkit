@@ -30,6 +30,8 @@ dependencies {
 
     // DJL is bundled inside QuPath itself, so compile against it but never ship it.
     compileOnly("ai.djl:api:0.36.0")
+    // JNA is bundled in QuPath too; used only to fix the Windows DLL search path.
+    compileOnly("net.java.dev.jna:jna:5.17.0")
 }
 
 tasks.shadowJar {

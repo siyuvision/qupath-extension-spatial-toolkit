@@ -65,3 +65,30 @@ python tools/port_panel.py <源脚本.groovy> <面板类名> <输出.groovy>
 见 `libs/README.md`。构建时只取推理内核，重定位到 `qupath.ext.spatialtoolkit.shaded.instanseg`，所以学员另外装了官方 InstanSeg 扩展也不会冲突。
 
 注意 `relocate` 是打包时做的，**源码里必须 import 原包名** `qupath.ext.instanseg.core.*`，写成 shaded 包名反而编译不过。
+
+### Windows 上 PyTorch 引擎加载不了
+
+症状：Use GPU 是灰的，点 Segment 报 `Failed to load PyTorch native library` 或
+`Can't find dependent libraries`。
+
+原因不是缺文件。DJL 用绝对路径加载 `torch_cuda.dll`，但这个 dll 要从同目录再引入
+三十来个兄弟 dll，而 Windows 不会去那个目录找，除非它在 DLL 搜索路径上。
+
+`DjlSupport` 用 JNA 调 `SetDllDirectory` 把该目录加进本进程，**且只在引擎自己加载
+失败时才动**，本来就正常的机器不受影响。
+
+两点是实测出来的，别改：
+
+- 目录必须**整个会话都留在搜索路径上**。PyTorch 惰性加载 cuDNN，第一次卷积才去找
+  `cudnn_graph64_9.dll`；引擎起来后就恢复搜索路径的话，会变成"能启动、推理到一半死"。
+- 不要换成 `SetDefaultDllDirectories` + `AddDllDirectory`。看着更现代，实际会让 CUDA
+  消失——限制搜索顺序连驱动自己的 `nvcuda.dll` 也找不到了，`getGpuCount()` 变 0。
+
+实在起不来时，QuPath 菜单 `Extensions` > `Deep Java Library` 里点 Check / Download。
+
+### 面板不要用匿名内部类
+
+Groovy 把静态方法里的匿名内部类编译成需要外围实例的形式，而静态方法没有实例，运行时
+抛 `ClassCastException: class java.lang.Class cannot be cast to ...`。编译期完全看不出来。
+
+新面板一律用 `new Thread(closure as Runnable)`，不要 `new Task<T>() { ... }`。
