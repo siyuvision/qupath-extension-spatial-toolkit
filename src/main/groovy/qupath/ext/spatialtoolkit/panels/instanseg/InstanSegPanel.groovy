@@ -216,9 +216,18 @@ class InstanSegPanel {
             int nThreads = spinThreads.getValue()
 
             def work = {
-                def cleanUp = {
-                    if (wholeImage)
-                        Platform.runLater { hierarchy.removeObject(targets[0], true) }
+                // InstanSeg attaches the new cells straight to the parent's child
+                // list; it never goes through the hierarchy, so nothing tells the
+                // viewer anything changed and the cells exist without being drawn.
+                // The official InstanSeg UI fires this event afterwards, and that
+                // UI is excluded from this jar, so it has to be fired here.
+                def settle = {
+                    Platform.runLater {
+                        if (wholeImage)
+                            hierarchy.removeObject(targets[0], true)   // keeps the cells
+                        hierarchy.fireHierarchyChangedEvent(InstanSegPanel)
+                        gui.getViewer()?.repaintEntireImage()
+                    }
                 }
                 try {
                     say("Step 1/4 — 检查推理引擎")
@@ -256,7 +265,7 @@ class InstanSegPanel {
                     def results = builder.build().detectObjects(current, targets)
                     double secs = (System.currentTimeMillis() - t1) / 1000.0
 
-                    cleanUp()
+                    settle()
                     say('Step 4/4 — 完成')
                     say("  分块 ${results.nTilesProcessed()} 个，失败 ${results.nTilesFailed()} 个")
                     if (results.nTilesFailed() > 0)
@@ -268,7 +277,7 @@ class InstanSegPanel {
                             ? '已带强度测量，可以直接打开 Phenotype caller。'
                             : '未测强度。Phenotype caller 需要强度，可用 Cellpose bridge 的 Measure existing cells 补上。')
                 } catch (Throwable ex) {
-                    cleanUp()
+                    settle()
                     setStatus('失败')
                     say("错误: ${ex.getMessage() ?: ex}")
                     String s = ex.toString()
