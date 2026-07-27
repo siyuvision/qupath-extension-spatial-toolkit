@@ -67,45 +67,32 @@ import qupath.lib.gui.QuPathGUI
 
 
 // ---------------------------------------------------------------------------
-// Phenotype parsing.
-//
-// Duplicated verbatim in the other tools of this toolkit, so each one stays a
-// single self-contained script. Keep the copies byte-identical: a fix made to
-// one belongs in all of them.
+// Phenotype parsing (kept local so each toolkit tool stays one file)
 // ---------------------------------------------------------------------------
 
 class Pheno {
 
-    /** Channel suffix QuPath inherits from the image, e.g. "CD68 (Opal 620)" -> "CD68". */
     static final java.util.regex.Pattern MARKER_SUFFIX = ~/\s*\(\s*Opal\s*\d+\s*\)\s*$/
 
-    /** Short marker name, or null if the class is not a marker. */
     static String shortName(String name) {
-        if (name == null)
-            return null
+        if (name == null) return null
         name = name.trim()
-        // QuPath marks "ignored" classes with a trailing *, e.g. Ignore*, Region*
-        if (name.isEmpty() || name.endsWith('*'))
-            return null
+        if (name.isEmpty() || name.endsWith('*')) return null
         def s = name.replaceAll(MARKER_SUFFIX, '').trim()
         return s.isEmpty() ? null : s
     }
 
-    /** Lower-case marker names for one cell, e.g. ["cd68"] from "Ignore*: Region*: CD68 (Opal 620)". */
     static Set<String> markersOf(PathObject det) {
         def pc = det.getPathClass()
-        if (pc == null)
-            return Collections.<String> emptySet()
+        if (pc == null) return Collections.<String> emptySet()
         def out = new HashSet<String>()
         for (String name : PathClassTools.splitNames(pc)) {
             def s = shortName(name)
-            if (s != null)
-                out.add(s.toLowerCase())
+            if (s != null) out.add(s.toLowerCase())
         }
         return out
     }
 
-    /** All marker short names present in the detections, sorted for display. */
     static List<String> collectMarkers(Collection<PathObject> detections) {
         def seen = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)
         for (PathObject det : detections) {
@@ -113,17 +100,14 @@ class Pheno {
             if (pc == null) continue
             for (String name : PathClassTools.splitNames(pc)) {
                 def s = shortName(name)
-                if (s != null)
-                    seen.put(s, s)
+                if (s != null) seen.put(s, s)
             }
         }
         return new ArrayList<String>(seen.values())
     }
 
-    /** Parse "CD8+ & PD1-" into [[marker, wantPositive], ...]; null if unusable. */
     static List parseExpression(String expr) {
-        if (expr == null || expr.trim().isEmpty())
-            return null
+        if (expr == null || expr.trim().isEmpty()) return null
         def terms = []
         for (String raw : expr.split('&')) {
             def t = raw.trim()
@@ -152,98 +136,65 @@ class Pheno {
 
 
 // ---------------------------------------------------------------------------
-// Phenotype selector: one row per phenotype, one tri-state checkbox per marker.
-//
-// Clicking a box cycles positive -> negative -> any. Rather than invent a new
-// matching engine, each row renders itself back into the same expression string
-// Pheno.parseExpression already understands, and the row shows that string live
-// so there is never any doubt about what a given box state means.
-//
-// Duplicated verbatim in the other tools of this toolkit, so each one stays a
-// single self-contained script. Keep the copies byte-identical: a fix made to
-// one belongs in all of them.
+// Phenotype selector (tri-state checkboxes → "CD8+ & PD1-")
 // ---------------------------------------------------------------------------
 
 class PhenotypeSelector {
 
     final javafx.scene.layout.VBox node = new javafx.scene.layout.VBox(6)
-
     private final List<String> markers
     private final boolean allowAdd
     private final List<String> fixedLabels
     private final javafx.scene.layout.VBox rowsBox = new javafx.scene.layout.VBox(4)
     private final List<Map> rows = []
     private final javafx.scene.control.Label warning = new javafx.scene.control.Label()
-
     Closure onChange = {}
 
-    /**
-     * @param markers     marker short names to offer
-     * @param allowAdd    true for a growable list, false for a fixed set of rows
-     * @param fixedLabels row labels; also sets the row count when allowAdd is false
-     */
     PhenotypeSelector(List<String> markers, boolean allowAdd, List<String> fixedLabels) {
         this.markers = markers
         this.allowAdd = allowAdd
         this.fixedLabels = fixedLabels
-
         def legend = new javafx.scene.control.Label(
                 'Click a marker to cycle:  ✓ positive  →  – negative  →  blank (any)')
         legend.setStyle('-fx-font-size: 10px; -fx-text-fill: #666;')
         warning.setStyle('-fx-font-size: 11px; -fx-text-fill: #c0392b;')
         warning.setWrapText(true)
-
-        node.getChildren().add(legend)
-        node.getChildren().add(rowsBox)
-
+        node.getChildren().addAll(legend, rowsBox)
         if (allowAdd) {
             def btnAdd = new javafx.scene.control.Button('+  Add phenotype')
             btnAdd.setOnAction({ e -> addRow(null); fireChange() })
-            def box = new javafx.scene.layout.HBox(6, btnAdd)
-            box.setAlignment(javafx.geometry.Pos.CENTER_LEFT)
-            node.getChildren().add(box)
+            node.getChildren().add(new javafx.scene.layout.HBox(6, btnAdd))
         }
         node.getChildren().add(warning)
     }
 
-    /** Add a row, optionally pre-selecting a single marker. */
     void addRow(String presetMarker) {
-        if (!allowAdd && rows.size() >= fixedLabels.size())
-            return
+        if (!allowAdd && rows.size() >= fixedLabels.size()) return
         def boxes = [:]
         def rowBox = new javafx.scene.layout.HBox(8)
         rowBox.setAlignment(javafx.geometry.Pos.CENTER_LEFT)
-
         def name = new javafx.scene.control.Label()
         name.setMinWidth(allowAdd ? 90 : 120)
         name.setStyle('-fx-font-weight: bold;')
         rowBox.getChildren().add(name)
-
         for (String m : markers) {
             def cb = new javafx.scene.control.CheckBox(m)
             cb.setAllowIndeterminate(true)
-            if (m == presetMarker)
-                cb.setSelected(true)
-            // Either property can change on a click, so listen to both
+            if (m == presetMarker) cb.setSelected(true)
             cb.selectedProperty().addListener({ o, ov, nv -> fireChange() })
             cb.indeterminateProperty().addListener({ o, ov, nv -> fireChange() })
             boxes[m] = cb
             rowBox.getChildren().add(cb)
         }
-
         def expr = new javafx.scene.control.Label()
         expr.setMinWidth(150)
         expr.setStyle('-fx-text-fill: #2c6fbb;')
         rowBox.getChildren().add(expr)
-
         def row = [name: name, boxes: boxes, expr: expr, container: rowBox]
-
         if (allowAdd) {
             def btnDel = new javafx.scene.control.Button('×')
-            btnDel.setStyle('-fx-font-size: 10px;')
             btnDel.setOnAction({ e ->
-                if (rows.size() <= 1)
-                    return
+                if (rows.size() <= 1) return
                 rows.remove(row)
                 rowsBox.getChildren().remove(rowBox)
                 relabel()
@@ -251,16 +202,12 @@ class PhenotypeSelector {
             })
             rowBox.getChildren().add(btnDel)
         }
-
         rows.add(row)
         rowsBox.getChildren().add(rowBox)
         relabel()
     }
 
-    private void fireChange() {
-        if (onChange != null)
-            onChange.call()
-    }
+    private void fireChange() { if (onChange != null) onChange.call() }
 
     private void relabel() {
         rows.eachWithIndex { r, i ->
@@ -269,7 +216,6 @@ class PhenotypeSelector {
         }
     }
 
-    /** Expression for one row, e.g. "CD8+ & PDL1-", or "" when nothing is set. */
     private String exprOf(Map row) {
         def parts = []
         for (String m : markers) {
@@ -280,34 +226,20 @@ class PhenotypeSelector {
         return parts.join(' & ')
     }
 
-    /**
-     * Non-empty, de-duplicated expressions in row order. Duplicated rows are
-     * flagged in the panel and dropped, so two phenotypes can never be identical.
-     */
     List<String> expressions() {
         def out = []
         def seen = new LinkedHashSet<String>()
-        def dupes = []
-        def empties = []
+        def dupes = [], empties = []
         rows.eachWithIndex { r, i ->
             def e = exprOf(r)
             r.expr.setText(e.isEmpty() ? '(nothing selected)' : e)
-            if (e.isEmpty()) {
-                empties.add(i + 1)
-                r.container.setStyle('')
-                return
-            }
-            if (!seen.add(e)) {
-                dupes.add(i + 1)
-                r.container.setStyle('-fx-background-color: #ffe6e6;')
-                return
-            }
+            if (e.isEmpty()) { empties.add(i + 1); r.container.setStyle(''); return }
+            if (!seen.add(e)) { dupes.add(i + 1); r.container.setStyle('-fx-background-color: #ffe6e6;'); return }
             r.container.setStyle('')
             out.add(e)
         }
         def msgs = []
-        if (!dupes.isEmpty())
-            msgs.add("Phenotype ${dupes.join(', ')} duplicates an earlier row and was skipped.")
+        if (!dupes.isEmpty()) msgs.add("Phenotype ${dupes.join(', ')} duplicates an earlier row and was skipped.")
         if (!empties.isEmpty() && empties.size() < rows.size())
             msgs.add("Phenotype ${empties.join(', ')} has nothing selected.")
         warning.setText(msgs.join('  '))
@@ -317,17 +249,10 @@ class PhenotypeSelector {
 
 
 // ---------------------------------------------------------------------------
-// Uniform grid for nearest-neighbour queries. Coordinates are in microns.
-// Brute force would be fine for a few thousand cells, but this keeps the tool
-// usable on whole-slide hierarchies with hundreds of thousands of detections.
-//
-// Duplicated verbatim in the other tools of this toolkit, so each one stays a
-// single self-contained script. Keep the copies byte-identical: a fix made to
-// one belongs in all of them.
+// Spatial grid for nearest-neighbour distance queries (microns)
 // ---------------------------------------------------------------------------
 
 class SpatialGrid {
-
     private double[] xs, ys
     private PathObject[] objs
     private double cellSize, minX, minY
@@ -335,14 +260,9 @@ class SpatialGrid {
     private int[][] bins
 
     SpatialGrid(double[] xs, double[] ys, PathObject[] objs) {
-        this.xs = xs
-        this.ys = ys
-        this.objs = objs
+        this.xs = xs; this.ys = ys; this.objs = objs
         int n = xs.length
-        if (n == 0) {
-            nx = 0; ny = 0; cellSize = 1; bins = new int[0][]
-            return
-        }
+        if (n == 0) { nx = 0; ny = 0; cellSize = 1; bins = new int[0][]; return }
         double maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE
         minX = Double.MAX_VALUE; minY = Double.MAX_VALUE
         for (int i = 0; i < n; i++) {
@@ -351,25 +271,19 @@ class SpatialGrid {
             if (ys[i] < minY) minY = ys[i]
             if (ys[i] > maxY) maxY = ys[i]
         }
-        double w = Math.max(maxX - minX, 1e-6)
-        double h = Math.max(maxY - minY, 1e-6)
-        // Target roughly 2 points per cell
+        double w = Math.max(maxX - minX, 1e-6), h = Math.max(maxY - minY, 1e-6)
         cellSize = Math.max(Math.sqrt(w * h * 2.0 / n), 1e-6)
         nx = (int) (w / cellSize) + 1
         ny = (int) (h / cellSize) + 1
-
-        int[] counts = new int[nx * ny]
-        int[] cellOf = new int[n]
+        int[] counts = new int[nx * ny], cellOf = new int[n]
         for (int i = 0; i < n; i++) {
             int gx = clamp((int) ((xs[i] - minX) / cellSize), 0, nx - 1)
             int gy = clamp((int) ((ys[i] - minY) / cellSize), 0, ny - 1)
             int c = gy * nx + gx
-            cellOf[i] = c
-            counts[c]++
+            cellOf[i] = c; counts[c]++
         }
         bins = new int[nx * ny][]
-        for (int c = 0; c < bins.length; c++)
-            bins[c] = new int[counts[c]]
+        for (int c = 0; c < bins.length; c++) bins[c] = new int[counts[c]]
         int[] fill = new int[nx * ny]
         for (int i = 0; i < n; i++) {
             int c = cellOf[i]
@@ -377,59 +291,39 @@ class SpatialGrid {
         }
     }
 
-    private static int clamp(int v, int lo, int hi) {
-        return v < lo ? lo : (v > hi ? hi : v)
-    }
+    private static int clamp(int v, int lo, int hi) { v < lo ? lo : (v > hi ? hi : v) }
 
-    /**
-     * Index of the nearest point to (px, py), or -1 if none within maxDist.
-     * maxDist <= 0 means unlimited. Points identical to exclude are skipped,
-     * which matters when the two phenotypes overlap.
-     */
     int nearest(double px, double py, double maxDist, PathObject exclude) {
-        if (xs.length == 0)
-            return -1
+        if (xs.length == 0) return -1
         int best = -1
         double bestD2 = maxDist > 0 ? maxDist * maxDist : Double.MAX_VALUE
         int cx = clamp((int) ((px - minX) / cellSize), 0, Math.max(nx - 1, 0))
         int cy = clamp((int) ((py - minY) / cellSize), 0, Math.max(ny - 1, 0))
         int maxRing = nx + ny
-
         for (int ring = 0; ring <= maxRing; ring++) {
             for (int gy = cy - ring; gy <= cy + ring; gy++) {
                 if (gy < 0 || gy >= ny) continue
                 for (int gx = cx - ring; gx <= cx + ring; gx++) {
                     if (gx < 0 || gx >= nx) continue
-                    // Ring perimeter only; inner cells were handled already
                     if (ring > 0 && Math.abs(gx - cx) != ring && Math.abs(gy - cy) != ring) continue
                     for (int idx : bins[gy * nx + gx]) {
                         if (exclude != null && objs[idx].is(exclude)) continue
-                        double dx = xs[idx] - px
-                        double dy = ys[idx] - py
-                        double d2 = dx * dx + dy * dy
-                        if (d2 < bestD2) {
-                            bestD2 = d2
-                            best = idx
-                        }
+                        double dx = xs[idx] - px, dy = ys[idx] - py, d2 = dx * dx + dy * dy
+                        if (d2 < bestD2) { bestD2 = d2; best = idx }
                     }
                 }
             }
-            // Anything in ring+1 or beyond is at least ring*cellSize away, so a
-            // hit closer than that is already optimal.
             if (best >= 0) {
                 double reach = ring * cellSize
                 if (reach * reach >= bestD2) break
             }
-            // Grid fully covered
             if (cx - ring < 0 && cx + ring >= nx && cy - ring < 0 && cy + ring >= ny) break
         }
         return best
     }
 
-    /** Distance from the indexed point to (px, py), in the grid's own units. */
     double distUm(int idx, double px, double py) {
-        double dx = xs[idx] - px
-        double dy = ys[idx] - py
+        double dx = xs[idx] - px, dy = ys[idx] - py
         return Math.sqrt(dx * dx + dy * dy)
     }
 }
@@ -1899,6 +1793,27 @@ class SpatialFiguresPanel {
                 def prefs = java.util.prefs.Preferences.userRoot().node('qupath/spatial-figures')
                 def remembered = prefs.get('scimap_script', null)
                 if (remembered && new File(remembered).isFile()) return new File(remembered)
+
+                // Packaged as an extension, this helper travels inside the jar, where
+                // Python cannot run it -- so write it out once and use that copy. The
+                // paths below assume the script sits in a checkout next to this file,
+                // which is true when running as a script and never true from a jar.
+                // Running as a script there is no such resource, so this falls through.
+                try {
+                    def res = ScimapFinder.class.getClassLoader()
+                            .getResourceAsStream('qupath/ext/spatialtoolkit/scimap_run.py')
+                    if (res != null) {
+                        def dir = new File(System.getProperty('java.io.tmpdir'), 'qupath-spatial-toolkit')
+                        dir.mkdirs()
+                        def out = new File(dir, 'scimap_run.py')
+                        // Rewritten every time, so an upgraded jar cannot leave a stale copy.
+                        res.withStream { s -> out.withOutputStream { o -> o << s } }
+                        if (out.isFile() && out.length() > 0)
+                            return out
+                    }
+                } catch (Exception ignored) {
+                }
+
                 def guesses = [
                         new File('spatial-figures/scimap_run.py'),
                         new File('scimap_run.py'),
