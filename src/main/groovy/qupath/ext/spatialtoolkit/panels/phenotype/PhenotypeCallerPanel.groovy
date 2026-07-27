@@ -255,6 +255,67 @@ class MarkerRow {
     void setCompartment(String v) { compartment.set(v) }
 }
 
+
+// ---------------------------------------------------------------------------
+// Remembering settings for one image
+//
+// A threshold is a decision about this slide, not a preference: staining varies
+// between batches, so carrying one slide's CD8 cut-off to the next would change
+// the answer without showing that it had. These therefore live on the ImageData,
+// which means they travel in the .qpdata alongside the objects they describe.
+//
+// Things that are genuinely about taste rather than about the slide -- dot
+// colours, line widths, whether the log axis starts on -- belong in QuPath's
+// user preferences instead, and should not come through here.
+//
+// A flat map of strings, delimited with control characters that cannot occur in
+// a marker or measurement name. Deliberately not JSON: QuPath bundles
+// groovy-core but not groovy-json.
+// ---------------------------------------------------------------------------
+
+class ImageSettings {
+
+    private static final String FIELD = '\u001F'
+    private static final String RECORD = '\u001E'
+
+    static Map<String, String> load(imageData, String key) {
+        try {
+            def raw = imageData?.getProperty(key)
+            if (!(raw instanceof String) || raw.isEmpty())
+                return [:]
+            def out = [:]
+            raw.split(RECORD).each { rec ->
+                if (!rec) return
+                int i = rec.indexOf(FIELD)
+                if (i > 0)
+                    out[rec.substring(0, i)] = rec.substring(i + 1)
+            }
+            return out
+        } catch (Exception ignored) {
+            return [:]
+        }
+    }
+
+    static void save(imageData, String key, Map<String, String> values) {
+        try {
+            if (imageData == null)
+                return
+            if (values.isEmpty()) {
+                imageData.removeProperty(key)
+                return
+            }
+            def sb = new StringBuilder()
+            values.each { k, v ->
+                if (k == null || v == null) return
+                if (sb.length() > 0) sb.append(RECORD)
+                sb.append(k).append(FIELD).append(v)
+            }
+            imageData.setProperty(key, sb.toString())
+        } catch (Exception ignored) {
+        }
+    }
+}
+
 class PhenotypeCallerPanel {
 
     private static final PANEL_TITLE = 'Phenotype caller'
@@ -372,7 +433,11 @@ class PhenotypeCallerPanel {
         def defaultCompartment = [WHOLE_OBJECT, 'Cell', 'Nucleus', 'Cytoplasm', 'Membrane']
                 .find { compartmentsPresent.contains(it) } ?: WHOLE_OBJECT
 
-        def state = [rows: [], values: [:], savedDisplay: null, overlay: null]
+        // `save` is filled in once the controls it reads exist; everything that
+        // changes a setting calls it through here rather than referring to a closure
+        // declared further down, which would not be in scope yet.
+        def state = [rows: [], values: [:], savedDisplay: null, overlay: null,
+                 save: null, restoring: false]
 
         // ---------------------------------------------------------------------------
         // UI
@@ -465,10 +530,13 @@ class PhenotypeCallerPanel {
                 // Fall back to a compartment this channel really has, so a channel
                 // measured differently from the rest still gets a usable row
                 def comp = available.contains(defaultCompartment) ? defaultCompartment : available[0]
-                rows.add(new MarkerRow(name, ch, comp, measurementFor(ch, comp)))
+                def row = new MarkerRow(name, ch, comp, measurementFor(ch, comp))
+                row.useProperty().addListener({ o, was, now -> state.save?.call() })
+                rows.add(row)
             }
             table.setItems(rows)
             state.rows = rows
+
 
             // Cache the values once per measurement, they do not change while the panel is open
             def valuesFor = { String meas ->
@@ -666,6 +734,7 @@ class PhenotypeCallerPanel {
                 row.setPositive(pos)
                 row.setPercent(String.format('%.1f%%', 100.0 * pos / Math.max(detections.size(), 1)))
                 table.refresh()
+                state.save?.call()
             }
 
             def drawChart = { MarkerRow row ->
@@ -880,6 +949,74 @@ class PhenotypeCallerPanel {
             def fieldNegative = new TextField('')
             fieldNegative.setPromptText('optional class for cells with no positive marker')
             fieldNegative.setPrefWidth(260)
+
+            // ---------------------------------------------------------------------
+            // Restoring what was set last time on this image
+            // ---------------------------------------------------------------------
+
+            def settingsKey = 'spatialtoolkit.phenotype.v1'
+
+            def saveSettings = {
+                if (state.restoring)
+                    return
+                def out = [:]
+                state.rows.each { r ->
+                    def m = r.getMarker()
+                    out["row.${m}.compartment".toString()] = r.getCompartment() ?: ''
+                    out["row.${m}.use".toString()] = String.valueOf(r.getUse())
+                    // NaN means "not set yet", which has to survive the round trip --
+                    // writing it as 0 would restore a threshold nobody chose.
+                    out["row.${m}.threshold".toString()] =
+                            Double.isNaN(r.getThreshold()) ? '' : String.format('%.10g', r.getThreshold())
+                }
+                out['logScale'] = String.valueOf(cbLog2.isSelected())
+                out['negativeClass'] = fieldNegative?.getText()?.trim() ?: ''
+                ImageSettings.save(imageData, settingsKey, out)
+            }
+
+            def restoreSettings = {
+                def saved = ImageSettings.load(imageData, settingsKey)
+                if (saved.isEmpty())
+                    return false
+                state.restoring = true
+                try {
+                    state.rows.each { r ->
+                        def m = r.getMarker()
+                        def comp = saved["row.${m}.compartment".toString()]
+                        // A compartment the image no longer has would leave the row
+                        // pointing at a measurement that does not exist.
+                        if (comp && compartmentsForChannel(r.getChannel()).contains(comp)) {
+                            r.setCompartment(comp)
+                            r.setMeasurement(measurementFor(r.getChannel(), comp))
+                        }
+                        def use = saved["row.${m}.use".toString()]
+                        if (use != null)
+                            r.useProperty().set(Boolean.parseBoolean(use))
+                        def t = saved["row.${m}.threshold".toString()]
+                        if (t != null && !t.isEmpty()) {
+                            try {
+                                r.setThreshold(Double.parseDouble(t))
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
+                    }
+                    def log = saved['logScale']
+                    if (log != null)
+                        cbLog2.setSelected(Boolean.parseBoolean(log))
+                    def neg = saved['negativeClass']
+                    if (neg != null)
+                        fieldNegative.setText(neg)
+                } finally {
+                    state.restoring = false
+                }
+                return true
+            }
+
+            state.save = saveSettings
+            cbLog2.selectedProperty().addListener({ o, was, now -> state.save?.call() })
+            fieldNegative.textProperty().addListener({ o, was, now -> state.save?.call() })
+
+            restoreSettings()
 
             def labelPreview = new Label('')
             labelPreview.setWrapText(true)
