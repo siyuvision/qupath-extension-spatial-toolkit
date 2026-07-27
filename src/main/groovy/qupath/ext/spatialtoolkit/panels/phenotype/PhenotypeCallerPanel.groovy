@@ -388,6 +388,11 @@ class PhenotypeCallerPanel {
             return
         }
 
+        // The image this panel belongs to, captured once. Settings are written back to
+        // it rather than to whatever the viewer happens to be showing later, so
+        // switching images mid-session cannot file one slide's thresholds under another.
+        def panelImageData = viewer.getImageData()
+
         // Channels of the image give the marker names
         def server = viewer.getImageData().getServer()
         def channels = (0..<server.nChannels()).collect { server.getChannel(it).getName() }
@@ -971,11 +976,11 @@ class PhenotypeCallerPanel {
                 }
                 out['logScale'] = String.valueOf(cbLog2.isSelected())
                 out['negativeClass'] = fieldNegative?.getText()?.trim() ?: ''
-                ImageSettings.save(imageData, settingsKey, out)
+                ImageSettings.save(panelImageData, settingsKey, out)
             }
 
             def restoreSettings = {
-                def saved = ImageSettings.load(imageData, settingsKey)
+                def saved = ImageSettings.load(panelImageData, settingsKey)
                 if (saved.isEmpty())
                     return false
                 state.restoring = true
