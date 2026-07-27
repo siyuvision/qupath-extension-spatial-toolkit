@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory
 import qupath.ext.spatialtoolkit.panels.cellpose.CellposeBridgePanel
 import qupath.ext.spatialtoolkit.panels.figures.SpatialFiguresPanel
 import qupath.ext.spatialtoolkit.panels.infiltration.InfiltrationPanel
+import qupath.ext.spatialtoolkit.panels.instanseg.InstanSegPanel
 import qupath.ext.spatialtoolkit.panels.nn.NearestNeighbourPanel
 import qupath.ext.spatialtoolkit.panels.phenotype.PhenotypeCallerPanel
 import qupath.lib.common.Version
@@ -37,7 +38,9 @@ class SpatialToolkitExtension implements QuPathExtension {
 
         // Ordered as the analysis runs, so the menu itself shows the pipeline:
         // segment, then phenotype, then look at where the cells are.
-        gui.installCommand("$MENU>1. Cellpose bridge (segmentation)",
+        gui.installCommand("$MENU>1. Segment cells (InstanSeg, no Python)",
+                { -> InstanSegPanel.show(gui) } as Runnable)
+        gui.installCommand("$MENU>1b. Segment cells (Cellpose, needs Python)",
                 { -> CellposeBridgePanel.show(gui) } as Runnable)
         gui.installCommand("$MENU>2. Phenotype caller",
                 { -> PhenotypeCallerPanel.show(gui) } as Runnable)

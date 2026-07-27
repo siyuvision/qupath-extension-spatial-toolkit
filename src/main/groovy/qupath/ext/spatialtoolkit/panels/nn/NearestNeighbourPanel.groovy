@@ -157,6 +157,10 @@ class NearestNeighbourOverlay extends AbstractOverlay {
 // Uniform grid for nearest-neighbour queries. Coordinates are in microns.
 // Brute force would be fine for a few thousand cells, but this keeps the tool
 // usable on whole-slide hierarchies with hundreds of thousands of detections.
+//
+// Duplicated verbatim in the other tools of this toolkit, so each one stays a
+// single self-contained script. Keep the copies byte-identical: a fix made to
+// one belongs in all of them.
 // ---------------------------------------------------------------------------
 
 class SpatialGrid {
@@ -214,12 +218,6 @@ class SpatialGrid {
         return v < lo ? lo : (v > hi ? hi : v)
     }
 
-    int size() { return xs.length }
-
-    double[] coords(int idx) { return [xs[idx], ys[idx]] as double[] }
-
-    PathObject object(int idx) { return objs[idx] }
-
     /**
      * Index of the nearest point to (px, py), or -1 if none within maxDist.
      * maxDist <= 0 means unlimited. Points identical to exclude are skipped,
@@ -264,11 +262,22 @@ class SpatialGrid {
         }
         return best
     }
+
+    /** Distance from the indexed point to (px, py), in the grid's own units. */
+    double distUm(int idx, double px, double py) {
+        double dx = xs[idx] - px
+        double dy = ys[idx] - py
+        return Math.sqrt(dx * dx + dy * dy)
+    }
 }
 
 
 // ---------------------------------------------------------------------------
-// Phenotype parsing
+// Phenotype parsing.
+//
+// Duplicated verbatim in the other tools of this toolkit, so each one stays a
+// single self-contained script. Keep the copies byte-identical: a fix made to
+// one belongs in all of them.
 // ---------------------------------------------------------------------------
 
 class Pheno {
@@ -355,6 +364,10 @@ class Pheno {
 // matching engine, each row renders itself back into the same expression string
 // Pheno.parseExpression already understands, and the row shows that string live
 // so there is never any doubt about what a given box state means.
+//
+// Duplicated verbatim in the other tools of this toolkit, so each one stays a
+// single self-contained script. Keep the copies byte-identical: a fix made to
+// one belongs in all of them.
 // ---------------------------------------------------------------------------
 
 class PhenotypeSelector {
@@ -403,7 +416,6 @@ class PhenotypeSelector {
     void addRow(String presetMarker) {
         if (!allowAdd && rows.size() >= fixedLabels.size())
             return
-        int index = rows.size()
         def boxes = [:]
         def rowBox = new javafx.scene.layout.HBox(8)
         rowBox.setAlignment(javafx.geometry.Pos.CENTER_LEFT)
@@ -507,8 +519,6 @@ class PhenotypeSelector {
         warning.setText(msgs.join('  '))
         return out
     }
-
-    int rowCount() { return rows.size() }
 }
 
 class NearestNeighbourPanel {

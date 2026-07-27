@@ -60,8 +60,11 @@ import qupath.lib.gui.QuPathGUI
 
 
 // ---------------------------------------------------------------------------
-// Phenotype parsing (same rules as the Nearest Neighbor Explorer, kept local so
-// each tool in this toolkit stays a single self-contained file)
+// Phenotype parsing.
+//
+// Duplicated verbatim in the other tools of this toolkit, so each one stays a
+// single self-contained script. Keep the copies byte-identical: a fix made to
+// one belongs in all of them.
 // ---------------------------------------------------------------------------
 
 class Pheno {
@@ -81,7 +84,7 @@ class Pheno {
         return s.isEmpty() ? null : s
     }
 
-    /** Lower-case marker names for one cell. */
+    /** Lower-case marker names for one cell, e.g. ["cd68"] from "Ignore*: Region*: CD68 (Opal 620)". */
     static Set<String> markersOf(PathObject det) {
         def pc = det.getPathClass()
         if (pc == null)
@@ -148,6 +151,10 @@ class Pheno {
 // matching engine, each row renders itself back into the same expression string
 // Pheno.parseExpression already understands, and the row shows that string live
 // so there is never any doubt about what a given box state means.
+//
+// Duplicated verbatim in the other tools of this toolkit, so each one stays a
+// single self-contained script. Keep the copies byte-identical: a fix made to
+// one belongs in all of them.
 // ---------------------------------------------------------------------------
 
 class PhenotypeSelector {
@@ -196,7 +203,6 @@ class PhenotypeSelector {
     void addRow(String presetMarker) {
         if (!allowAdd && rows.size() >= fixedLabels.size())
             return
-        int index = rows.size()
         def boxes = [:]
         def rowBox = new javafx.scene.layout.HBox(8)
         rowBox.setAlignment(javafx.geometry.Pos.CENTER_LEFT)
@@ -300,8 +306,6 @@ class PhenotypeSelector {
         warning.setText(msgs.join('  '))
         return out
     }
-
-    int rowCount() { return rows.size() }
 }
 
 

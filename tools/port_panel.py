@@ -26,11 +26,14 @@ def package_for(out_path):
     """Derive the package from where the file is being written.
 
     Each panel gets its own package. The scripts were standalone, so several
-    carry their own copy of Pheno, PhenotypeSelector and SpatialGrid -- and
-    those copies have drifted apart, so merging them into one package would
-    quietly change behaviour. Keeping them separate preserves exactly what each
-    panel does today; unifying them is a separate job that needs each class
-    compared on its own.
+    carry their own copy of Pheno, PhenotypeSelector and SpatialGrid, and this
+    copies each one into its own panel's package rather than sharing them.
+
+    The copies were compared class by class and turned out to have had the same
+    behaviour all along -- they differed in comments, wrapping, and two cosmetic
+    JavaFX calls Spatial Figures had dropped -- and the source scripts now carry
+    identical text. So a shared package is possible today, but it is a change to
+    this script rather than a consequence of the copies having converged.
     """
     full = os.path.abspath(out_path).replace('\\', '/')
     root = SOURCE_ROOT.replace('\\', '/')
