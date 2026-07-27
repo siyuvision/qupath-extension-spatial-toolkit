@@ -130,6 +130,14 @@ class InstanSegPanel {
         cbMeasure.setSelected(true)
         def cbNucleusOnly = new CheckBox('Nuclei only (不生成细胞边界)')
 
+        // InstanSeg colours every cell differently by default. Colour in QuPath
+        // normally means classification, so freshly segmented cells arriving in
+        // fifty colours read as though they had already been phenotyped. It is
+        // genuinely useful for telling touching cells apart, so it stays -- just
+        // not as the default.
+        def cbRandomColors = new CheckBox('Random colour per cell (只为看清相邻细胞，不代表分类)')
+        cbRandomColors.setSelected(false)
+
         def labelDevice = new Label('推理设备: 检测中…')
         def labelStatus = new Label('')
         labelStatus.setStyle('-fx-font-weight: bold;')
@@ -212,6 +220,7 @@ class InstanSegPanel {
             boolean useGpu = cbGpu.isSelected()
             boolean measure = cbMeasure.isSelected()
             boolean nucleusOnly = cbNucleusOnly.isSelected()
+            boolean randomColors = cbRandomColors.isSelected()
             int tileDims = spinTile.getValue()
             int nThreads = spinThreads.getValue()
 
@@ -258,6 +267,7 @@ class InstanSegPanel {
                             .tileDims(tileDims)
                             .nThreads(nThreads)
                             .makeMeasurements(measure)
+                            .randomColors(randomColors)
                             .taskRunner(new TaskRunnerFX(gui, nThreads))
                     builder = nucleusOnly ? builder.outputDetections() : builder.outputCells()
 
@@ -307,7 +317,7 @@ class InstanSegPanel {
         def root = new VBox(8,
                 new Label('选中标注后分割；未选中则处理整张图。'),
                 grid,
-                cbGpu, cbNucleusOnly, cbMeasure,
+                cbGpu, cbNucleusOnly, cbMeasure, cbRandomColors,
                 labelDevice,
                 new Separator(),
                 btnRun,
