@@ -10,13 +10,21 @@
 
 ## 安装
 
-把 jar 复制到 QuPath 的扩展目录：
-
-```
-C:\Users\<用户名>\QuPath\v0.7\extensions\
+```bash
+python tools/install.py
 ```
 
-重启 QuPath，菜单 `Extensions` → `Spatial Toolkit` 下出现各个面板。
+**装之前必须先关掉 QuPath。** 脚本会检查并拒绝。Windows 允许覆盖正在使用的 jar，
+但 QuPath 已经读过它的目录结构，覆盖之后会按旧偏移去读新文件，每个面板都报
+
+```
+ZipException: ZipFile invalid LOC header (bad signature)
+```
+
+看起来像构建坏了，其实磁盘上的 jar 完全正常，只是运行中的 QuPath 状态错乱，
+关掉重开即可。
+
+装好后重启 QuPath，菜单 `Extensions` → `Spatial Toolkit` 下出现各个面板。
 
 ## 面板从脚本移植
 
