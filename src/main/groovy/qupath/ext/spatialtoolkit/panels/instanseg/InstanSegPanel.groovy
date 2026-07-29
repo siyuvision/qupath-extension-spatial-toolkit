@@ -95,9 +95,15 @@ class InstanSegPanel {
         def server = imageData.getServer()
         def channels = (0..<server.nChannels()).collect { server.getChannel(it).getName() }
 
+        // Pick the model that matches the image rather than always defaulting to
+        // fluorescence. The fluorescence model on an H&E or DAB slide does not
+        // fail -- it finds almost nothing, which reads as the tool being broken
+        // rather than as the wrong model having been left selected.
+        boolean brightfield = imageData.isBrightfield()
+
         def comboModel = new ComboBox<String>()
         comboModel.getItems().setAll(MODELS.collect { it.label as String })
-        comboModel.getSelectionModel().select(0)
+        comboModel.getSelectionModel().select(brightfield ? 1 : 0)
         comboModel.setMaxWidth(Double.MAX_VALUE)
 
         def listChannels = new ListView<String>()
@@ -106,12 +112,17 @@ class InstanSegPanel {
         listChannels.setPrefHeight(130)
         // DAPI alone is enough for nuclei; adding a cytoplasmic marker helps the
         // model find cell boundaries, so preselect DAPI plus one if present.
-        int dapi = channels.findIndexOf { it ==~ /(?i).*dapi.*/ }
-        if (dapi >= 0)
-            listChannels.getSelectionModel().select(dapi)
-        int ck = channels.findIndexOf { it ==~ /(?i)^(ck|pan.?ck|cytokeratin).*/ }
-        if (ck >= 0)
-            listChannels.getSelectionModel().select(ck)
+        if (brightfield) {
+            // Nothing here is a nuclear channel; the model wants all of RGB.
+            listChannels.getSelectionModel().selectAll()
+        } else {
+            int dapi = channels.findIndexOf { it ==~ /(?i).*dapi.*/ }
+            if (dapi >= 0)
+                listChannels.getSelectionModel().select(dapi)
+            int ck = channels.findIndexOf { it ==~ /(?i)^(ck|pan.?ck|cytokeratin).*/ }
+            if (ck >= 0)
+                listChannels.getSelectionModel().select(ck)
+        }
 
         def spinTile = new Spinner<Integer>(new SpinnerValueFactory.IntegerSpinnerValueFactory(128, 2048, 512, 128))
         spinTile.setPrefWidth(90)
@@ -276,16 +287,35 @@ class InstanSegPanel {
                     double secs = (System.currentTimeMillis() - t1) / 1000.0
 
                     settle()
-                    say('Step 4/4 — 完成')
-                    say("  分块 ${results.nTilesProcessed()} 个，失败 ${results.nTilesFailed()} 个")
-                    if (results.nTilesFailed() > 0)
-                        say('  有分块失败，通常是显存不足；调小 tile size 或改用 CPU 再试。')
-                    String summary = "检出 ${results.nObjectsDetected()} 个对象，用时 ${secs} s"
-                    setStatus(summary)
-                    say(summary)
-                    say(measure
-                            ? '已带强度测量，可以直接打开 Phenotype caller。'
-                            : '未测强度。Phenotype caller 需要强度，可用 Cellpose bridge 的 Measure existing cells 补上。')
+                    int failed = results.nTilesFailed()
+                    int found = results.nObjectsDetected()
+
+                    // InstanSeg logs a failed tile and carries on, so a run that
+                    // ran out of GPU memory still returns normally -- just with
+                    // fewer cells, or none. Reporting only the count would make
+                    // that look like a segmentation that simply found nothing.
+                    if (failed > 0 || found == 0) {
+                        setStatus(found == 0 ? '没有检出任何对象' : "检出 ${found} 个，但有分块失败")
+                        say("Step 4/4 — 结束，但不正常")
+                        say("  分块 ${results.nTilesProcessed()} 个，其中 ${failed} 个失败，检出 ${found} 个对象")
+                        if (failed > 0) {
+                            say('  分块失败最常见的原因是显存不足，尤其是 QuPath 已经占用了显存的时候。')
+                            say("  可以：取消 Use GPU 改用 CPU（慢一些但稳），或把 tile size 从 ${tileDims} 调小。")
+                        }
+                        if (found == 0 && failed == 0) {
+                            say('  模型跑完了但什么都没找到，通常是通道选错或模型不对：')
+                            say('    · 多重荧光要选 Fluorescence 模型，并且必须选上细胞核那个通道')
+                            say('    · 明场 H&E / IHC 要选 Brightfield 模型')
+                        }
+                    } else {
+                        setStatus("检出 ${found} 个对象，用时 ${secs} s")
+                        say('Step 4/4 — 完成')
+                        say("  分块 ${results.nTilesProcessed()} 个，全部成功")
+                        say("  检出 ${found} 个对象，用时 ${secs} s")
+                        say(measure
+                                ? '已带强度测量，可以直接打开 Phenotype caller。'
+                                : '未测强度。Phenotype caller 需要强度，可用 Cellpose bridge 的 Measure existing cells 补上。')
+                    }
                 } catch (Throwable ex) {
                     settle()
                     setStatus('失败')
@@ -315,7 +345,9 @@ class InstanSegPanel {
         GridPane.setHgrow(listChannels, Priority.ALWAYS)
 
         def root = new VBox(8,
-                new Label('选中标注后分割；未选中则处理整张图。'),
+                new Label(brightfield
+                        ? '明场图像，已自动选择 Brightfield 模型。选中标注后分割；未选中则整张图。'
+                        : '选中标注后分割；未选中则处理整张图。'),
                 grid,
                 cbGpu, cbNucleusOnly, cbMeasure, cbRandomColors,
                 labelDevice,
