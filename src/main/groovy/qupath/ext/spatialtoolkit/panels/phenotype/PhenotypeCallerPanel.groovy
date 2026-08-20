@@ -323,7 +323,7 @@ class PhenotypeCallerPanel {
     private static final THRESHOLDS_FILENAME = 'phenotype_thresholds.csv'
     private static final DISPLAY_FLOOR_FRACTION = 0.65d
     private static final CELL_COMPARTMENTS = ['Nucleus', 'Cytoplasm', 'Membrane', 'Cell']
-    private static final WHOLE_OBJECT = 'Whole object'
+    private static final WHOLE_OBJECT = 'Whole object (no compartments)'
 
     static void show(QuPathGUI gui) {
         /**
@@ -336,7 +336,9 @@ class PhenotypeCallerPanel {
          * the other half of the question.
          *
          * Classifications are deliberately not touched: nothing should alter the user's
-         * data before they press Apply.
+         * data before they press Apply. While the threshold line is being dragged the
+         * passing list is only the cells in the current view; the full slide is filled
+         * in when the mouse is released.
          */
 
         /** One marker's gate: which measurement, what threshold, is it in use. */
@@ -432,17 +434,19 @@ class PhenotypeCallerPanel {
         if (intensityMeasurements.any { compartmentOf(it) == WHOLE_OBJECT })
             compartmentsPresent.add(WHOLE_OBJECT)
 
-        // Whole cell is the neutral default: it is what this panel has always gated on,
-        // and it is the compartment that behaves sensibly for a marker whose location
-        // the user has not thought about yet.
-        def defaultCompartment = [WHOLE_OBJECT, 'Cell', 'Nucleus', 'Cytoplasm', 'Membrane']
+        // Prefer a real whole-cell compartment when the segmentation produced one
+        // (InstanSeg, QuPath cell detection): 'Cell' is the sensible default there.
+        // Whole object is only the fallback for outline-only detections that have no
+        // compartments at all (Cellpose and the like), where it is the only thing
+        // present anyway.
+        def defaultCompartment = ['Cell', 'Nucleus', 'Cytoplasm', 'Membrane', WHOLE_OBJECT]
                 .find { compartmentsPresent.contains(it) } ?: WHOLE_OBJECT
 
         // `save` is filled in once the controls it reads exist; everything that
         // changes a setting calls it through here rather than referring to a closure
         // declared further down, which would not be in scope yet.
-        def state = [rows: [], values: [:], savedDisplay: null, overlay: null,
-                 save: null, restoring: false]
+        def state = [rows: [], values: [:], range: [:], savedDisplay: null, overlay: null,
+                 save: null, restoring: false, thresholdSeries: null, histStats: null]
 
         // ---------------------------------------------------------------------------
         // UI
@@ -548,13 +552,27 @@ class PhenotypeCallerPanel {
                 if (state.values.containsKey(meas))
                     return state.values[meas]
                 def list = new ArrayList<Double>(detections.size())
+                double lo = Double.POSITIVE_INFINITY, hi = Double.NEGATIVE_INFINITY
                 for (PathObject det : detections) {
                     double v = det.getMeasurementList().getOrDefault(meas, Double.NaN)
-                    if (!Double.isNaN(v))
+                    if (!Double.isNaN(v)) {
                         list.add(v)
+                        if (v < lo) lo = v
+                        if (v > hi) hi = v
+                    }
                 }
                 state.values[meas] = list
+                state.range[meas] = [
+                        lo == Double.POSITIVE_INFINITY ? 0d : lo,
+                        hi == Double.NEGATIVE_INFINITY ? 0d : hi
+                ]
                 return list
+            }
+
+            def rangeFor = { String meas ->
+                if (!state.range.containsKey(meas))
+                    valuesFor(meas)
+                return (List) state.range[meas]
             }
 
             // ---- linking the threshold to the image ------------------------------
@@ -643,51 +661,124 @@ class PhenotypeCallerPanel {
                 }
             }
 
+            /**
+             * Detections overlapping the current viewer, via the hierarchy's spatial
+             * index. Falls back to a bounding-box walk of the captured list if the
+             * 0.6+ region query is not there.
+             */
+            def detectionsInView = { v ->
+                if (v == null)
+                    return []
+                def shape
+                try {
+                    shape = v.getDisplayedRegionShape()
+                } catch (Throwable ignored) {
+                    shape = null
+                }
+                if (shape == null)
+                    return []
+                def b = shape.getBounds()
+                int z = 0, tt = 0
+                try {
+                    z = v.getZPosition()
+                    tt = v.getTPosition()
+                } catch (Throwable ignored) {
+                }
+                def region = ImageRegion.createInstance(
+                        (int) b.x, (int) b.y,
+                        Math.max(1, (int) b.width), Math.max(1, (int) b.height),
+                        z, tt)
+                def hierarchy = v.getHierarchy()
+                if (hierarchy != null) {
+                    try {
+                        return hierarchy.getAllDetectionsForRegion(region)
+                    } catch (MissingMethodException ignored) {
+                        try {
+                            return hierarchy.getObjectsForRegion(
+                                    qupath.lib.objects.PathDetectionObject.class, region, true)
+                        } catch (Throwable ignored2) {
+                        }
+                    }
+                }
+                double x0 = b.x, y0 = b.y, x1 = b.x + b.width, y1 = b.y + b.height
+                def out = new ArrayList<PathObject>()
+                for (PathObject cell : detections) {
+                    def roi = cell.getROI()
+                    if (roi == null) continue
+                    if (roi.getBoundsX() > x1 || roi.getBoundsX() + roi.getBoundsWidth() < x0) continue
+                    if (roi.getBoundsY() > y1 || roi.getBoundsY() + roi.getBoundsHeight() < y0) continue
+                    out.add(cell)
+                }
+                return out
+            }
+
+            def collectPassing = { Collection cells, String meas, double t ->
+                def out = new ArrayList<PathObject>()
+                if (cells == null || Double.isNaN(t))
+                    return out
+                for (PathObject cell : cells) {
+                    if (cell == null || !cell.isDetection())
+                        continue
+                    double v2 = cell.getMeasurementList().getOrDefault(meas, Double.NaN)
+                    if (!Double.isNaN(v2) && v2 > t)
+                        out.add(cell)
+                }
+                return out
+            }
+
+            def applyDisplay = { MarkerRow row ->
+                if (row == null || !cbAdjustDisplay.isSelected())
+                    return
+                def display = getCurrentViewer()?.getImageDisplay()
+                if (display == null)
+                    return
+                rememberDisplay()
+                double t = row.getThreshold()
+                int markerIdx = channels.findIndexOf { shortMarker(it) == row.getMarker() }
+                int dapiIdx = channels.findIndexOf { it ==~ /(?i).*dapi.*/ }
+                def markerInfo = markerIdx < 0 ? null : channelFor(display, markerIdx, channels[markerIdx])
+                def dapiInfo = dapiIdx < 0 ? null : channelFor(display, dapiIdx, channels[dapiIdx])
+                display.availableChannels().each { ch ->
+                    display.setChannelSelected(ch, ch.is(markerInfo) || ch.is(dapiInfo))
+                }
+                if (markerInfo != null && !Double.isNaN(t)) {
+                    // Floor a little below the threshold, so the margin just under
+                    // the line stays visible and the cut can be judged. The outlines
+                    // still mark cells above the full threshold, so a well-placed
+                    // threshold shows outlined cells clearly brighter than the dim,
+                    // un-outlined signal left showing beneath them.
+                    float lo = (float) (t * DISPLAY_FLOOR_FRACTION)
+                    float hi = markerInfo.getMaxDisplay()
+                    if (!(hi > lo))
+                        hi = (float) (lo + Math.max(Math.abs(lo) * 0.01d, 1e-3d))
+                    display.setMinMaxDisplay(markerInfo, lo, hi)
+                }
+            }
+
+            def applyOutlines = { MarkerRow row, boolean viewportOnly ->
+                if (row == null || !cbOutline.isSelected() || Double.isNaN(row.getThreshold())) {
+                    gateOverlay.passing = []
+                    return
+                }
+                def cells = viewportOnly ? detectionsInView(getCurrentViewer()) : detections
+                gateOverlay.passing = collectPassing(cells, row.getMeasurement(), row.getThreshold())
+            }
+
+            /** Full-slide preview: display + every passing cell. Used on release / Set / Apply path. */
             def applyPreview = { MarkerRow row ->
                 if (row == null)
                     return
-                def v = getCurrentViewer()
-                def display = v?.getImageDisplay()
-                if (display == null)
+                applyDisplay(row)
+                applyOutlines(row, false)
+                requestRepaint()
+            }
+
+            /** Drag preview: display + cells in the current view only. Does not write PathClass. */
+            def applyLivePreview = { MarkerRow row ->
+                if (row == null)
                     return
-
-                double t = row.getThreshold()
-
-                // Part one: light up only DAPI and the marker, and push the display
-                // floor to the threshold so weaker signal goes black.
-                if (cbAdjustDisplay.isSelected()) {
-                    rememberDisplay()
-                    int markerIdx = channels.findIndexOf { shortMarker(it) == row.getMarker() }
-                    int dapiIdx = channels.findIndexOf { it ==~ /(?i).*dapi.*/ }
-                    def markerInfo = markerIdx < 0 ? null : channelFor(display, markerIdx, channels[markerIdx])
-                    def dapiInfo = dapiIdx < 0 ? null : channelFor(display, dapiIdx, channels[dapiIdx])
-                    display.availableChannels().each { ch ->
-                        display.setChannelSelected(ch, ch.is(markerInfo) || ch.is(dapiInfo))
-                    }
-                    if (markerInfo != null && !Double.isNaN(t)) {
-                        // Floor a little below the threshold, so the margin just under
-                        // the line stays visible and the cut can be judged. The outlines
-                        // still mark cells above the full threshold, so a well-placed
-                        // threshold shows outlined cells clearly brighter than the dim,
-                        // un-outlined signal left showing beneath them.
-                        float lo = (float) (t * DISPLAY_FLOOR_FRACTION)
-                        float hi = markerInfo.getMaxDisplay()
-                        if (!(hi > lo))
-                            hi = (float) (lo + Math.max(Math.abs(lo) * 0.01d, 1e-3d))
-                        display.setMinMaxDisplay(markerInfo, lo, hi)
-                    }
-                }
-
-                // Part two: outline the cells the gate actually selects.
-                if (cbOutline.isSelected() && !Double.isNaN(t)) {
-                    def meas = row.getMeasurement()
-                    gateOverlay.passing = detections.findAll {
-                        double v2 = it.getMeasurementList().getOrDefault(meas, Double.NaN)
-                        !Double.isNaN(v2) && v2 > t
-                    }
-                } else {
-                    gateOverlay.passing = []
-                }
+                applyDisplay(row)
+                applyOutlines(row, true)
                 requestRepaint()
             }
 
@@ -744,6 +835,7 @@ class PhenotypeCallerPanel {
 
             def drawChart = { MarkerRow row ->
                 chart.getData().clear()
+                state.thresholdSeries = null
                 if (row == null)
                     return
                 def vals = valuesFor(row.getMeasurement())
@@ -769,13 +861,41 @@ class PhenotypeCallerPanel {
                     line.getData().add(new XYChart.Data<Number, Number>((Number) tAxis, (Number) 0d))
                     line.getData().add(new XYChart.Data<Number, Number>((Number) tAxis, (Number) maxCount))
                     chart.getData().add(line)
+                    state.thresholdSeries = line
                 }
                 def sorted = vals.sort(false)
+                state.histStats = [
+                        n     : vals.size(),
+                        min   : sorted[0],
+                        median: sorted[(int) (sorted.size() / 2)],
+                        p99   : sorted[(int) Math.min(sorted.size() - 1, sorted.size() * 0.99)],
+                        max   : sorted[-1]
+                ]
                 labelStatus.setText(String.format(
                         '%s   n=%d   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %d (%s)',
-                        row.getMarker(), vals.size(), sorted[0], sorted[(int) (sorted.size() / 2)],
-                        sorted[(int) Math.min(sorted.size() - 1, sorted.size() * 0.99)], sorted[-1],
+                        row.getMarker(), state.histStats.n, state.histStats.min, state.histStats.median,
+                        state.histStats.p99, state.histStats.max,
                         row.getPositive(), row.getPercent()))
+            }
+
+            def writeStatus = { MarkerRow row ->
+                def s = state.histStats
+                if (row == null || s == null)
+                    return
+                labelStatus.setText(String.format(
+                        '%s   n=%d   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %d (%s)',
+                        row.getMarker(), s.n, s.min, s.median, s.p99, s.max,
+                        row.getPositive(), row.getPercent()))
+            }
+
+            def moveThresholdLine = { double t ->
+                def series = state.thresholdSeries
+                if (series == null || series.getData().size() < 2)
+                    return
+                double tAxis = Gate.toAxis(t, cbLog2.isSelected())
+                series.getData().get(0).setXValue(tAxis)
+                series.getData().get(1).setXValue(tAxis)
+                series.setName(String.format('threshold = %.4f  (drag me)', t))
             }
 
             def selected = { table.getSelectionModel().getSelectedItem() }
@@ -792,7 +912,12 @@ class PhenotypeCallerPanel {
             // The line is the fastest way to explore a threshold, so it is draggable;
             // the grab only starts near it, otherwise a stray click in the plot would
             // jump the threshold somewhere arbitrary.
-            def dragging = [value: false]
+            //
+            // While the mouse is down, only the histogram line, the channel display
+            // and the cells in the current view are updated. Counts, the table, saved
+            // settings and the full-slide outline wait until release. Apply is still
+            // the only path that writes PathClass.
+            def dragging = [value: false, moved: false]
 
             def axisValueAt = { double sceneX, double sceneY ->
                 def local = xAxis.sceneToLocal(sceneX, sceneY)
@@ -801,34 +926,64 @@ class PhenotypeCallerPanel {
 
             def setThresholdFromAxis = { MarkerRow row, double axisValue ->
                 double t = Gate.fromAxis(axisValue, cbLog2.isSelected())
-                def vals = valuesFor(row.getMeasurement())
-                double lo = vals.min(), hi = vals.max()
-                t = Math.max(lo, Math.min(hi, t))
+                def lohi = rangeFor(row.getMeasurement())
+                t = Math.max((double) lohi[0], Math.min((double) lohi[1], t))
                 row.setThreshold(t)
                 fieldThreshold.setText(String.format('%.4f', t))
+                moveThresholdLine(t)
+                applyLivePreview(row)
+            }
+
+            def commitThreshold = { MarkerRow row ->
+                if (row == null)
+                    return
                 refreshRow(row)
-                drawChart(row)
+                writeStatus(row)
                 applyPreview(row)
             }
 
+            def finishDrag = {
+                boolean finish = dragging.value && dragging.moved
+                dragging.value = false
+                dragging.moved = false
+                def sc = chart.getScene()
+                if (sc != null && dragging.releaseHandler != null)
+                    sc.removeEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, dragging.releaseHandler)
+                if (finish)
+                    commitThreshold(table.getSelectionModel().getSelectedItem())
+            }
+            dragging.releaseHandler = { javafx.scene.input.MouseEvent e -> finishDrag() } as javafx.event.EventHandler
+
             chart.setOnMousePressed({ e ->
                 def row = table.getSelectionModel().getSelectedItem()
-                if (row == null || Double.isNaN(row.getThreshold()))
+                dragging.moved = false
+                if (row == null || Double.isNaN(row.getThreshold())) {
+                    dragging.value = false
                     return
+                }
                 double lineX = xAxis.getDisplayPosition(Gate.toAxis(row.getThreshold(), cbLog2.isSelected()))
                 double mouseX = xAxis.sceneToLocal(e.getSceneX(), e.getSceneY()).getX()
                 dragging.value = Math.abs(mouseX - lineX) <= 8
+                if (dragging.value) {
+                    def sc = chart.getScene()
+                    if (sc != null) {
+                        sc.removeEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, dragging.releaseHandler)
+                        sc.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, dragging.releaseHandler)
+                    }
+                }
             })
 
             chart.setOnMouseDragged({ e ->
                 if (!dragging.value)
                     return
                 def row = table.getSelectionModel().getSelectedItem()
-                if (row != null)
-                    setThresholdFromAxis(row, axisValueAt(e.getSceneX(), e.getSceneY()))
+                if (row == null)
+                    return
+                dragging.moved = true
+                setThresholdFromAxis(row, axisValueAt(e.getSceneX(), e.getSceneY()))
             })
 
-            chart.setOnMouseReleased({ e -> dragging.value = false })
+            chart.setOnMouseReleased({ e -> finishDrag() })
 
             btnOtsu.setOnAction({ e ->
                 def row = selected()
@@ -1153,9 +1308,7 @@ class PhenotypeCallerPanel {
                     compBox,
                     thrBox,
                     chart,
-                    new Label('Drag the threshold line on the chart. With Preview on image ticked, ' +
-                            'only DAPI and this marker are shown, everything below the threshold is ' +
-                            'blacked out, and passing cells are outlined.'),
+                    new Label('Drag the threshold line on the chart. Outlines follow the cells in the current view while you drag; counts, the table and the rest of the slide update when you release. With the preview switches ticked, only DAPI and this marker are shown, everything below the threshold is blacked out, and passing cells are outlined.'),
                     labelStatus,
                     new Separator(),
                     negBox,
@@ -1173,6 +1326,9 @@ class PhenotypeCallerPanel {
             stage.setScene(new Scene(scroll, 900, 940))
             // Leave the image exactly as it was found
             stage.setOnHidden({ e ->
+                def sc = stage.getScene()
+                if (sc != null && dragging.releaseHandler != null)
+                    sc.removeEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, dragging.releaseHandler)
                 qupath.getViewerManager().getAllViewers().each { v ->
                     v.getCustomOverlayLayers().remove(gateOverlay)
                 }
