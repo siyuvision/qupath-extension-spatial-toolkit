@@ -415,11 +415,11 @@ class SpatialGrid {
                 }
             }
             // Anything in ring+1 or beyond is at least ring*cellSize away, so a
-            // hit closer than that is already optimal.
-            if (best >= 0) {
-                double reach = ring * cellSize
-                if (reach * reach >= bestD2) break
-            }
+            // hit closer than that is already optimal. bestD2 starts at maxDist²
+            // when a limit is set, so this also stops the search from sweeping the
+            // whole grid for a point that has no neighbour within the limit.
+            double reach = ring * cellSize
+            if (reach * reach >= bestD2) break
             // Grid fully covered
             if (cx - ring < 0 && cx + ring >= nx && cy - ring < 0 && cy + ring >= ny) break
         }

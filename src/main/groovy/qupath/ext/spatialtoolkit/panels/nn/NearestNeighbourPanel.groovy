@@ -252,11 +252,11 @@ class SpatialGrid {
                 }
             }
             // Anything in ring+1 or beyond is at least ring*cellSize away, so a
-            // hit closer than that is already optimal.
-            if (best >= 0) {
-                double reach = ring * cellSize
-                if (reach * reach >= bestD2) break
-            }
+            // hit closer than that is already optimal. bestD2 starts at maxDist²
+            // when a limit is set, so this also stops the search from sweeping the
+            // whole grid for a point that has no neighbour within the limit.
+            double reach = ring * cellSize
+            if (reach * reach >= bestD2) break
             // Grid fully covered
             if (cx - ring < 0 && cx + ring >= nx && cy - ring < 0 && cy + ring >= ny) break
         }
@@ -559,6 +559,14 @@ class NearestNeighbourPanel {
                 exprB     : null,
                 exprSource: null,
                 exprTarget: null,
+                // Per-image snapshot of coordinates + phenotype bitmasks, built once on the
+                // FX thread so the nearest-neighbour work can run off it in the background.
+                snap      : null,
+                // Current background compute thread and its cancel flag, plus a generation
+                // counter so a result whose inputs already changed is dropped on arrival.
+                worker    : null,
+                cancelled : null,
+                jobGen    : 0,
         ]
 
         def pixelSize = { ImageData imageData ->
@@ -569,110 +577,219 @@ class NearestNeighbourPanel {
         }
 
         /**
-         * Recompute the nearest-neighbour pairs for the current image and push them
-         * into the overlay. Returns a short status string.
+         * Snapshot every detection once, on the FX thread, into plain arrays: pixel and
+         * micron centroids, and a phenotype bitmask over the image's markers. Reading the
+         * hierarchy here (not in the background) keeps QuPath objects off the worker
+         * thread; everything after this is pure arithmetic on the arrays.
+         *
+         * The bitmask lets a later phenotype change re-filter with a bit test instead of
+         * another pass of string parsing, and each distinct PathClass is parsed once
+         * rather than once per cell.
          */
-        def recompute = { String exprTextA, String exprTextB, String direction, double maxDistMicrons ->
+        def buildSnapshot = { ImageData imageData ->
+            def detections = imageData.getHierarchy().getDetectionObjects()
+            def (double pw, double ph, boolean calibrated) = pixelSize(imageData)
 
-            def v = getCurrentViewer()
-            def imageData = v?.getImageData()
-            if (imageData == null)
-                return 'No image open.'
+            // Marker -> bit index, from the markers actually present (cap at 64 for the
+            // long mask; multiplex panels never come close).
+            def markers = Pheno.collectMarkers(detections)
+            def markerIndex = new HashMap<String, Integer>()
+            markers.eachWithIndex { m, i -> if (i < 64) markerIndex.put(((String) m).toLowerCase(), i) }
+
+            // Classify each distinct PathClass once, not each of hundreds of thousands
+            // of cells. markersOf already lower-cases its names.
+            def bitsOfClass = new HashMap<Object, Long>()
+
+            int n = detections.size()
+            double[] xp = new double[n], yp = new double[n]
+            double[] xu = new double[n], yu = new double[n]
+            long[] bits = new long[n]
+            PathObject[] objs = new PathObject[n]
+
+            int k = 0
+            for (PathObject det : detections) {
+                def roi = det.getROI()
+                if (roi == null) continue
+                def pc = det.getPathClass()
+                Long b = bitsOfClass.get(pc)
+                if (b == null) {
+                    long v = 0L
+                    for (String mk : Pheno.markersOf(det)) {
+                        def idx = markerIndex.get(mk)
+                        if (idx != null) v |= (1L << idx)
+                    }
+                    b = Long.valueOf(v)
+                    bitsOfClass.put(pc, b)
+                }
+                double cx = roi.getCentroidX(), cy = roi.getCentroidY()
+                xp[k] = cx; yp[k] = cy
+                xu[k] = cx * pw; yu[k] = cy * ph
+                bits[k] = b.longValue()
+                objs[k] = det
+                k++
+            }
+
+            return [imageData: imageData, n: k, xp: xp, yp: yp, xu: xu, yu: yu,
+                    bits: bits, objs: objs, markerIndex: markerIndex, markers: markers,
+                    calibrated: calibrated]
+        }
+
+        /**
+         * Turn a parsed phenotype into (needMask, wantMask) over the snapshot's markers,
+         * so a cell matches when `(cellBits & needMask) == wantMask`. Returns null when
+         * the phenotype can never match — it requires a marker the image does not have.
+         */
+        def exprToMask = { List terms, Map<String, Integer> markerIndex ->
+            long need = 0L, want = 0L
+            for (def term : terms) {
+                def idx = markerIndex.get((String) term[0])
+                boolean wantPositive = (boolean) term[1]
+                if (idx == null) {
+                    // Unknown marker: a required positive is impossible; a required
+                    // negative is always satisfied and can be dropped.
+                    if (wantPositive) return null
+                    continue
+                }
+                long bit = (1L << idx)
+                need |= bit
+                if (wantPositive) want |= bit
+            }
+            return [need, want] as long[]
+        }
+
+        /**
+         * Fill nnOut/distOut with the nearest target index (and distance) for every query
+         * point, splitting the work across cores. `grid` is read-only after construction
+         * and the writes are to disjoint indices, so this is safe to parallelise. Checks
+         * the cancel flag periodically so Stop takes effect promptly.
+         */
+        def parallelNearest = { grid, double[] qxu, double[] qyu, PathObject[] qObjs, double maxDist,
+                                int[] nnOut, double[] distOut, double[] txu, double[] tyu, cancelled ->
+            int m = qxu.length
+            if (m == 0) return
+            def body = { int start, int end ->
+                for (int i = start; i < end; i++) {
+                    if ((i & 8191) == 0 && cancelled.get()) return
+                    int j = grid.nearest(qxu[i], qyu[i], maxDist, qObjs[i])
+                    nnOut[i] = j
+                    distOut[i] = j < 0 ? Double.NaN : Math.hypot(txu[j] - qxu[i], tyu[j] - qyu[i])
+                }
+            }
+            int cores = Math.max(1, Runtime.getRuntime().availableProcessors() - 1)
+            int p = Math.min(cores, Math.max(1, (int) (m / 20000) + 1))
+            if (p == 1) {
+                body(0, m)
+                return
+            }
+            def pool = java.util.concurrent.Executors.newFixedThreadPool(p)
+            try {
+                def futures = []
+                int chunk = (int) ((m + p - 1) / p)
+                for (int s = 0; s < m; s += chunk)
+                    futures << pool.submit(({ int a, int b -> body(a, b) }.curry(s, Math.min(m, s + chunk))) as Runnable)
+                futures.each { it.get() }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+
+        /**
+         * Nearest-neighbour result for one phenotype pair, computed purely from a
+         * snapshot's arrays. No QuPath objects are touched here except as opaque
+         * references carried through for later export, so this runs on any thread.
+         * Returns a map with the overlay geometry, the export pairs, and a status
+         * string; or null if it was cancelled part way.
+         */
+        def computeResult = { Map snap, String exprTextA, String exprTextB,
+                              String direction, double maxDistMicrons, cancelled ->
 
             def termsA = Pheno.parseExpression(exprTextA)
             def termsB = Pheno.parseExpression(exprTextB)
             if (termsA == null || termsB == null)
-                return 'Enter a phenotype for both boxes, e.g. CD8+ and CD68+'
+                return [status: 'Enter a phenotype for both boxes, e.g. CD8+ and CD68+']
 
-            def (double pw, double ph, boolean calibrated) = pixelSize(imageData)
+            def markerIndex = (Map) snap.markerIndex
+            long[] mA = exprToMask(termsA, markerIndex)
+            long[] mB = exprToMask(termsB, markerIndex)
 
-            def detections = imageData.getHierarchy().getDetectionObjects()
-            def listA = new ArrayList<PathObject>()
-            def listB = new ArrayList<PathObject>()
-            for (PathObject det : detections) {
-                if (det.getROI() == null) continue
-                def markers = Pheno.markersOf(det)
-                if (Pheno.matches(markers, termsA)) listA.add(det)
-                if (Pheno.matches(markers, termsB)) listB.add(det)
+            int n = (int) snap.n
+            long[] bits = (long[]) snap.bits
+            double[] xu = (double[]) snap.xu, yu = (double[]) snap.yu
+            double[] xp = (double[]) snap.xp, yp = (double[]) snap.yp
+            PathObject[] objs = (PathObject[]) snap.objs
+
+            // Cells matching each phenotype (two passes so the index arrays are exact).
+            def collect = { long[] mask ->
+                if (mask == null) return new int[0]
+                long need = mask[0], want = mask[1]
+                int c = 0
+                for (int i = 0; i < n; i++) if ((bits[i] & need) == want) c++
+                int[] out = new int[c]
+                int t = 0
+                for (int i = 0; i < n; i++) if ((bits[i] & need) == want) out[t++] = i
+                return out
+            }
+            int[] idxA = collect(mA)
+            int[] idxB = collect(mB)
+            int cA = idxA.length, cB = idxB.length
+
+            boolean calibrated = (boolean) snap.calibrated
+            if (cA == 0 || cB == 0) {
+                return [status  : "No cells matched (${exprTextA}: ${cA}, ${exprTextB}: ${cB})".toString(),
+                        pairs   : [], links: [], ptsA: [], ptsB: [], countA: cA, countB: cB,
+                        exprSource: exprTextA, exprTarget: exprTextB]
             }
 
-            state.countA = listA.size()
-            state.countB = listB.size()
-            state.exprA = exprTextA
-            state.exprB = exprTextB
-
-            if (listA.isEmpty() || listB.isEmpty()) {
-                state.pairs = []
-                return "No cells matched (${exprTextA}: ${listA.size()}, ${exprTextB}: ${listB.size()})"
-            }
-
-            // Micron coordinates drive the distances; pixel coordinates drive the drawing
-            def toArrays = { List<PathObject> list ->
-                int n = list.size()
-                double[] xu = new double[n], yu = new double[n]
-                double[] xp = new double[n], yp = new double[n]
-                PathObject[] objs = new PathObject[n]
-                for (int i = 0; i < n; i++) {
-                    def roi = list.get(i).getROI()
-                    xp[i] = roi.getCentroidX()
-                    yp[i] = roi.getCentroidY()
-                    xu[i] = xp[i] * pw
-                    yu[i] = yp[i] * ph
-                    objs[i] = list.get(i)
+            // Sub-arrays for the two phenotypes (micron for distances, pixel for drawing).
+            def sub = { int[] idx ->
+                int c = idx.length
+                double[] su = new double[c], sv = new double[c], sxp = new double[c], syp = new double[c]
+                PathObject[] so = new PathObject[c]
+                for (int t = 0; t < c; t++) {
+                    int i = idx[t]
+                    su[t] = xu[i]; sv[t] = yu[i]; sxp[t] = xp[i]; syp[t] = yp[i]; so[t] = objs[i]
                 }
-                return [xu, yu, xp, yp, objs]
+                return [su, sv, sxp, syp, so]
             }
-
-            def (double[] axu, double[] ayu, double[] axp, double[] ayp, PathObject[] aObjs) = toArrays(listA)
-            def (double[] bxu, double[] byu, double[] bxp, double[] byp, PathObject[] bObjs) = toArrays(listB)
+            def (double[] axu, double[] ayu, double[] axp, double[] ayp, PathObject[] aObjs) = sub(idxA)
+            def (double[] bxu, double[] byu, double[] bxp, double[] byp, PathObject[] bObjs) = sub(idxB)
 
             def gridA = new SpatialGrid(axu, ayu, aObjs)
             def gridB = new SpatialGrid(bxu, byu, bObjs)
 
-            // Nearest B for each A
-            int[] nnOfA = new int[listA.size()]
-            double[] distOfA = new double[listA.size()]
-            for (int i = 0; i < listA.size(); i++) {
-                int j = gridB.nearest(axu[i], ayu[i], maxDistMicrons, aObjs[i])
-                nnOfA[i] = j
-                distOfA[i] = j < 0 ? Double.NaN : Math.hypot(bxu[j] - axu[i], byu[j] - ayu[i])
-            }
+            int[] nnOfA = new int[cA]
+            double[] distOfA = new double[cA]
+            parallelNearest(gridB, axu, ayu, aObjs, maxDistMicrons, nnOfA, distOfA, bxu, byu, cancelled)
+            if (cancelled.get()) return null
 
             // Each pair is [source, target, distance, xSource, ySource, xTarget, yTarget].
             // Orientation matters: distances are stored on the source cell, and each cell
             // is the source of at most one link, so measurements never collide.
             def pairs = []
+            String exprSource, exprTarget
             if (direction == DIR_A_TO_B) {
-                state.exprSource = exprTextA
-                state.exprTarget = exprTextB
-                for (int i = 0; i < listA.size(); i++) {
+                exprSource = exprTextA; exprTarget = exprTextB
+                for (int i = 0; i < cA; i++) {
                     int j = nnOfA[i]
                     if (j < 0) continue
                     pairs.add([aObjs[i], bObjs[j], distOfA[i], axp[i], ayp[i], bxp[j], byp[j]])
                 }
             } else {
-                // Both remaining modes need nearest A for each B
-                int[] nnOfB = new int[listB.size()]
-                double[] distOfB = new double[listB.size()]
-                for (int j = 0; j < listB.size(); j++) {
-                    int i = gridA.nearest(bxu[j], byu[j], maxDistMicrons, bObjs[j])
-                    nnOfB[j] = i
-                    distOfB[j] = i < 0 ? Double.NaN : Math.hypot(axu[i] - bxu[j], ayu[i] - byu[j])
-                }
+                int[] nnOfB = new int[cB]
+                double[] distOfB = new double[cB]
+                parallelNearest(gridA, bxu, byu, bObjs, maxDistMicrons, nnOfB, distOfB, axu, ayu, cancelled)
+                if (cancelled.get()) return null
                 if (direction == DIR_B_TO_A) {
-                    state.exprSource = exprTextB
-                    state.exprTarget = exprTextA
-                    for (int j = 0; j < listB.size(); j++) {
+                    exprSource = exprTextB; exprTarget = exprTextA
+                    for (int j = 0; j < cB; j++) {
                         int i = nnOfB[j]
                         if (i < 0) continue
                         pairs.add([bObjs[j], aObjs[i], distOfB[j], bxp[j], byp[j], axp[i], ayp[i]])
                     }
                 } else {
-                    // Mutual: keep a link only when A and B pick each other. This is 1:1,
-                    // so orienting it A -> B is safe.
-                    state.exprSource = exprTextA
-                    state.exprTarget = exprTextB
-                    for (int i = 0; i < listA.size(); i++) {
+                    // Mutual: keep a link only when A and B pick each other (1:1).
+                    exprSource = exprTextA; exprTarget = exprTextB
+                    for (int i = 0; i < cA; i++) {
                         int j = nnOfA[i]
                         if (j < 0) continue
                         if (nnOfB[j] == i)
@@ -680,34 +797,31 @@ class NearestNeighbourPanel {
                     }
                 }
             }
-            state.pairs = pairs
 
-            // Push geometry to the overlay
-            def overlay = state.overlay
-            if (overlay != null) {
-                def links = new ArrayList<double[]>(pairs.size())
-                for (def p : pairs)
-                    links.add([p[3], p[4], p[5], p[6]] as double[])
-                def ptsA = new ArrayList<double[]>(listA.size())
-                for (int i = 0; i < listA.size(); i++)
-                    ptsA.add([axp[i], ayp[i]] as double[])
-                def ptsB = new ArrayList<double[]>(listB.size())
-                for (int j = 0; j < listB.size(); j++)
-                    ptsB.add([bxp[j], byp[j]] as double[])
-                overlay.links = links
-                overlay.pointsA = ptsA
-                overlay.pointsB = ptsB
-            }
+            // Overlay geometry
+            def links = new ArrayList<double[]>(pairs.size())
+            for (def p : pairs)
+                links.add([p[3], p[4], p[5], p[6]] as double[])
+            def ptsA = new ArrayList<double[]>(cA)
+            for (int i = 0; i < cA; i++) ptsA.add([axp[i], ayp[i]] as double[])
+            def ptsB = new ArrayList<double[]>(cB)
+            for (int j = 0; j < cB; j++) ptsB.add([bxp[j], byp[j]] as double[])
 
             // Status line
             def dists = pairs.collect { (double) it[2] }.findAll { !Double.isNaN(it) }.sort()
             def unit = calibrated ? 'µm' : 'px (uncalibrated!)'
-            if (dists.isEmpty())
-                return "${listA.size()} × ${listB.size()} cells, no links within the distance limit"
-            def median = dists.size() % 2 == 1 ? dists[(int) (dists.size() / 2)]
-                    : (dists[(int) (dists.size() / 2) - 1] + dists[(int) (dists.size() / 2)]) / 2.0
-            return String.format('%s: %d   %s: %d   links: %d   median %.1f %s',
-                    exprTextA, listA.size(), exprTextB, listB.size(), pairs.size(), median, unit)
+            String status
+            if (dists.isEmpty()) {
+                status = "${cA} × ${cB} cells, no links within the distance limit".toString()
+            } else {
+                def median = dists.size() % 2 == 1 ? dists[(int) (dists.size() / 2)]
+                        : (dists[(int) (dists.size() / 2) - 1] + dists[(int) (dists.size() / 2)]) / 2.0
+                status = String.format('%s: %d   %s: %d   links: %d   median %.1f %s',
+                        exprTextA, cA, exprTextB, cB, pairs.size(), median, unit)
+            }
+
+            return [status: status, pairs: pairs, links: links, ptsA: ptsA, ptsB: ptsB,
+                    countA: cA, countB: cB, exprSource: exprSource, exprTarget: exprTarget]
         }
 
         // ---------------------------------------------------------------------------
@@ -856,55 +970,168 @@ class NearestNeighbourPanel {
             btnNext.setDisable(entries.size() < 2)
             comboField.setDisable(entries.isEmpty())
 
-            // ---- refresh wiring -------------------------------------------------
+            def btnCompute = new Button('Compute')
+            btnCompute.setMaxWidth(Double.MAX_VALUE)
+            def btnStop = new Button('Stop')
+            btnStop.setDisable(true)
+
+            // ---- compute + style wiring ----------------------------------------
+            // Style-only changes (colours, sizes, links) just repaint — they never
+            // recompute. Inputs that change the result (phenotype, direction, distance)
+            // mark the panel stale and wait for Compute. The heavy work runs on a
+            // background thread so the window never freezes and Stop can interrupt it.
 
             def suppress = [value: false]
 
-            def refresh = {
-                if (suppress.value)
-                    return
+            def fx2awt = { FxColor c ->
+                new java.awt.Color((int) Math.round(c.getRed() * 255), (int) Math.round(c.getGreen() * 255),
+                        (int) Math.round(c.getBlue() * 255))
+            }
+
+            def applyStyle = {
                 def v = getCurrentViewer()
                 if (v == null)
                     return
                 // Re-attach after an image switch, which resets the custom layers
                 if (!v.getCustomOverlayLayers().contains(overlay))
                     v.getCustomOverlayLayers().add(overlay)
-
-                def fx2awt = { FxColor c ->
-                    new java.awt.Color((int) Math.round(c.getRed() * 255), (int) Math.round(c.getGreen() * 255),
-                            (int) Math.round(c.getBlue() * 255))
-                }
                 overlay.colorA = fx2awt(colorA.getValue())
                 overlay.colorB = fx2awt(colorB.getValue())
                 overlay.colorLink = fx2awt(colorLink.getValue())
                 overlay.dotSize = sliderDot.getValue()
                 overlay.lineWidth = sliderLine.getValue()
                 overlay.showLinks = cbLinks.isSelected()
-
-                def exprs = selector.expressions()
-                if (exprs.size() < 2) {
-                    labelStatus.setText('Select markers for both phenotypes. They must not be identical.')
-                    overlay.links = []; overlay.pointsA = []; overlay.pointsB = []
-                    v.repaintEntireImage()
-                    return
-                }
-                def status = recompute(exprs[0], exprs[1],
-                        comboDirection.getValue(),
-                        (double) (spinnerMax.getValue() ?: 0d))
-                labelStatus.setText(status)
                 v.repaintEntireImage()
             }
 
-            comboDirection.valueProperty().addListener({ o, ov, nv -> refresh() })
-            selector.onChange = { refresh() }
-            [colorA, colorB, colorLink].each { c ->
-                c.valueProperty().addListener({ o, ov, nv -> refresh() })
+            def setBusy = { boolean b ->
+                btnCompute.setDisable(b)
+                btnStop.setDisable(!b)
             }
-            [sliderDot, sliderLine].each { s ->
-                s.valueProperty().addListener({ o, ov, nv -> refresh() })
+
+            def markStale = {
+                if (!btnStop.isDisable())
+                    return   // a run is in flight; leave its status alone
+                labelStatus.setText('Inputs changed — press Compute.')
             }
-            spinnerMax.valueProperty().addListener({ o, ov, nv -> refresh() })
-            cbLinks.selectedProperty().addListener({ o, ov, nv -> refresh() })
+
+            // Compute the result off the FX thread. Building the snapshot touches the
+            // hierarchy, so that stays on FX; the nearest-neighbour work does not.
+            def runCompute = {
+                def v = getCurrentViewer()
+                def imageData = v?.getImageData()
+                if (imageData == null) {
+                    labelStatus.setText('No image open.')
+                    return
+                }
+                def exprs = selector.expressions()
+                if (exprs.size() < 2) {
+                    labelStatus.setText('Select markers for both phenotypes. They must not be identical.')
+                    return
+                }
+
+                // Abandon any run still in flight.
+                state.cancelled?.set(true)
+                state.worker?.interrupt()
+                state.jobGen = (state.jobGen as int) + 1
+                int gen = state.jobGen as int
+
+                setBusy(true)
+                labelStatus.setText('Computing…')
+                applyStyle()
+
+                if (state.snap == null || !state.snap.imageData.is(imageData))
+                    state.snap = buildSnapshot(imageData)
+                def snap = state.snap
+
+                def direction = comboDirection.getValue()
+                double maxDist = (double) (spinnerMax.getValue() ?: 0d)
+                def exprA = exprs[0], exprB = exprs[1]
+                def cancelled = new java.util.concurrent.atomic.AtomicBoolean(false)
+                state.cancelled = cancelled
+
+                def worker = new Thread({
+                    Map result = null
+                    Throwable err = null
+                    try {
+                        result = computeResult(snap, exprA, exprB, direction, maxDist, cancelled)
+                    } catch (Throwable t) {
+                        err = t
+                    }
+                    def r = result, e = err
+                    Platform.runLater {
+                        if (gen != (state.jobGen as int))
+                            return   // superseded by a newer run or a stop
+                        setBusy(false)
+                        if (cancelled.get()) { labelStatus.setText('Stopped.'); return }
+                        if (e != null) {
+                            labelStatus.setText('Compute failed: ' + e.getClass().getSimpleName())
+                            return
+                        }
+                        overlay.links = r.links ?: []
+                        overlay.pointsA = r.ptsA ?: []
+                        overlay.pointsB = r.ptsB ?: []
+                        state.pairs = r.pairs ?: []
+                        state.exprSource = r.exprSource
+                        state.exprTarget = r.exprTarget
+                        state.exprA = exprA; state.exprB = exprB
+                        state.countA = (r.countA ?: 0); state.countB = (r.countB ?: 0)
+                        labelStatus.setText((String) r.status)
+                        getCurrentViewer()?.repaintEntireImage()
+                    }
+                }, 'nn-explorer-compute')
+                worker.setDaemon(true)
+                state.worker = worker
+                worker.start()
+            }
+
+            def stopCompute = {
+                state.cancelled?.set(true)
+                state.worker?.interrupt()
+                state.jobGen = (state.jobGen as int) + 1
+                setBusy(false)
+                labelStatus.setText('Stopped.')
+            }
+
+            // Synchronous compute for batch export, where each field must finish before
+            // its image is written. Runs on FX (a few seconds per field is fine for a
+            // batch), still parallel inside.
+            def computeSync = {
+                def v = getCurrentViewer()
+                def imageData = v?.getImageData()
+                if (imageData == null)
+                    return
+                def exprs = selector.expressions()
+                if (exprs.size() < 2)
+                    return
+                state.snap = buildSnapshot(imageData)
+                applyStyle()
+                def r = computeResult(state.snap, exprs[0], exprs[1], comboDirection.getValue(),
+                        (double) (spinnerMax.getValue() ?: 0d), new java.util.concurrent.atomic.AtomicBoolean(false))
+                if (r != null) {
+                    overlay.links = r.links ?: []
+                    overlay.pointsA = r.ptsA ?: []
+                    overlay.pointsB = r.ptsB ?: []
+                    state.pairs = r.pairs ?: []
+                    state.exprSource = r.exprSource
+                    state.exprTarget = r.exprTarget
+                    labelStatus.setText((String) r.status)
+                }
+                v?.repaintEntireImage()
+            }
+
+            btnCompute.setOnAction({ e -> runCompute() })
+            btnStop.setOnAction({ e -> stopCompute() })
+
+            // Style controls: repaint only, no recompute.
+            [colorA, colorB, colorLink].each { c -> c.valueProperty().addListener({ o, ov, nv -> applyStyle() }) }
+            [sliderDot, sliderLine].each { s -> s.valueProperty().addListener({ o, ov, nv -> applyStyle() }) }
+            cbLinks.selectedProperty().addListener({ o, ov, nv -> applyStyle() })
+
+            // Result controls: wait for Compute rather than recomputing on every keystroke.
+            comboDirection.valueProperty().addListener({ o, ov, nv -> markStale() })
+            selector.onChange = { markStale() }
+            spinnerMax.valueProperty().addListener({ o, ov, nv -> markStale() })
 
             def switchTo = { int index ->
                 if (entries.isEmpty())
@@ -917,7 +1144,8 @@ class NearestNeighbourPanel {
                     suppress.value = false
                 }
                 qupath.openImageEntry(entries.get(i))
-                refresh()
+                // New image: its snapshot is stale, runCompute rebuilds and draws.
+                runCompute()
             }
 
             btnPrev.setOnAction({ e -> switchTo(comboField.getSelectionModel().getSelectedIndex() - 1) })
@@ -986,7 +1214,7 @@ class NearestNeighbourPanel {
                             def latch2 = new CountDownLatch(1)
                             Platform.runLater {
                                 try {
-                                    refresh()
+                                    computeSync()
                                     def base = sanitize(entry.getImageName()) + '_' +
                                             sanitize(state.exprSource) + '_to_' + sanitize(state.exprTarget)
                                     writeRendered(new File(dir, base + '.png'))
@@ -1033,6 +1261,10 @@ class NearestNeighbourPanel {
             def saveBox = new HBox(8, btnSaveImage, btnSaveAll, cbSaveData)
             saveBox.setAlignment(Pos.CENTER_LEFT)
 
+            def computeBox = new HBox(8, btnCompute, btnStop)
+            computeBox.setAlignment(Pos.CENTER_LEFT)
+            HBox.setHgrow(btnCompute, Priority.ALWAYS)
+
             def root = new VBox(10)
             root.setPadding(new Insets(12))
             root.getChildren().addAll(
@@ -1044,6 +1276,7 @@ class NearestNeighbourPanel {
                     new Separator(),
                     labelled('Show nearest as:', comboDirection),
                     labelled('Max distance (µm):', spinnerMax),
+                    computeBox,
                     new Separator(),
                     labelled('Dot size:', sliderDot),
                     labelled('Line width:', sliderLine),
@@ -1067,7 +1300,10 @@ class NearestNeighbourPanel {
             })
             stage.show()
 
-            refresh()
+            // Do not compute on open — the button is the whole point. Just attach the
+            // (empty) overlay with the current style and prompt for Compute.
+            applyStyle()
+            labelStatus.setText('Press Compute to draw links. Max distance 0 means no limit.')
         }
     }
 }
