@@ -59,6 +59,7 @@ import qupath.lib.images.writers.ImageWriterTools
 import qupath.lib.objects.PathObject
 import qupath.lib.objects.classes.PathClassTools
 import qupath.lib.regions.ImageRegion
+import qupath.lib.regions.RegionRequest
 import static qupath.lib.gui.scripting.QPEx.getCurrentViewer
 import static qupath.lib.gui.scripting.QPEx.getQuPath
 import qupath.lib.gui.QuPathGUI
@@ -684,6 +685,9 @@ class NearestNeighbourPanel {
     private static final DIR_A_TO_B = 'Nearest B to each A'
     private static final DIR_B_TO_A = 'Nearest A to each B'
     private static final DIR_MUTUAL = 'Mutual nearest neighbours'
+    private static final REGION_WHOLE = 'Whole image'
+    private static final REGION_VIEW = 'Current view'
+    private static final REGION_ANNOTATION = 'Selected annotation'
 
     static void show(QuPathGUI gui) {
         // ---------------------------------------------------------------------------
@@ -742,9 +746,19 @@ class NearestNeighbourPanel {
          * another pass of string parsing, and each distinct PathClass is parsed once
          * rather than once per cell.
          */
-        def buildSnapshot = { ImageData imageData ->
+        def buildSnapshot = { ImageData imageData, List clipRois ->
             def detections = imageData.getHierarchy().getDetectionObjects()
             def (double pw, double ph, boolean calibrated) = pixelSize(imageData)
+
+            // Optional limit to the selected annotation(s): keep only cells whose centroid
+            // lies inside. Done here, before classification, so the whole pipeline runs on
+            // the smaller list rather than filtering after the fact.
+            boolean limited = clipRois != null && !clipRois.isEmpty()
+            def area = null
+            if (limited) {
+                area = new java.awt.geom.Area()
+                for (def roi : clipRois) area.add(new java.awt.geom.Area(roi.getShape()))
+            }
 
             // Marker -> bit index, from the markers actually present (cap at 64 for the
             // long mask; multiplex panels never come close).
@@ -766,6 +780,8 @@ class NearestNeighbourPanel {
             for (PathObject det : detections) {
                 def roi = det.getROI()
                 if (roi == null) continue
+                double cx = roi.getCentroidX(), cy = roi.getCentroidY()
+                if (limited && !area.contains(cx, cy)) continue
                 def pc = det.getPathClass()
                 Long b = bitsOfClass.get(pc)
                 if (b == null) {
@@ -777,7 +793,6 @@ class NearestNeighbourPanel {
                     b = Long.valueOf(v)
                     bitsOfClass.put(pc, b)
                 }
-                double cx = roi.getCentroidX(), cy = roi.getCentroidY()
                 xp[k] = cx; yp[k] = cy
                 xu[k] = cx * pw; yu[k] = cy * ph
                 bits[k] = b.longValue()
@@ -785,7 +800,7 @@ class NearestNeighbourPanel {
                 k++
             }
 
-            return [imageData: imageData, n: k, xp: xp, yp: yp, xu: xu, yu: yu,
+            return [imageData: imageData, clip: clipRois, n: k, xp: xp, yp: yp, xu: xu, yu: yu,
                     bits: bits, objs: objs, markerIndex: markerIndex, markers: markers,
                     calibrated: calibrated]
         }
@@ -1016,14 +1031,45 @@ class NearestNeighbourPanel {
             file.setText(sb.toString(), 'UTF-8')
         }
 
-        def writeRendered = { File file ->
+        // The RegionRequest for a save mode, or null for the whole image. Current view is
+        // derived from the viewer's centre, zoom and size; selected annotation from its
+        // bounding box. Coordinates are clamped to the image.
+        def regionFor = { v, server, String mode ->
+            if (mode == REGION_VIEW) {
+                double ds = v.getDownsampleFactor()
+                double vw = v.getView().getWidth() * ds, vh = v.getView().getHeight() * ds
+                int x = (int) Math.max(0, v.getCenterPixelX() - vw / 2)
+                int y = (int) Math.max(0, v.getCenterPixelY() - vh / 2)
+                int w = (int) Math.min(server.getWidth() - x, Math.ceil(vw))
+                int h = (int) Math.min(server.getHeight() - y, Math.ceil(vh))
+                return RegionRequest.createInstance(server.getPath(), 1.0, x, y, w, h)
+            }
+            if (mode == REGION_ANNOTATION) {
+                def sel = v.getHierarchy().getSelectionModel().getSelectedObject()
+                if (sel == null || !sel.isAnnotation() || sel.getROI() == null)
+                    throw new IllegalStateException('Select an annotation first, or choose a different save area.')
+                def roi = sel.getROI()
+                int x = (int) Math.max(0, Math.floor(roi.getBoundsX()))
+                int y = (int) Math.max(0, Math.floor(roi.getBoundsY()))
+                int w = (int) Math.min(server.getWidth() - x, Math.ceil(roi.getBoundsWidth()))
+                int h = (int) Math.min(server.getHeight() - y, Math.ceil(roi.getBoundsHeight()))
+                return RegionRequest.createInstance(server.getPath(), 1.0, x, y, w, h)
+            }
+            return null   // whole image
+        }
+
+        def writeRendered = { File file, String mode ->
             def v = getCurrentViewer()
             def server = new RenderedImageServer.Builder(v)
                     .downsamples(1.0)
                     .layers(v.getOverlayLayers())
                     .build()
             try {
-                ImageWriterTools.writeImage(server, file.getAbsolutePath())
+                def request = regionFor(v, server, mode)
+                if (request == null)
+                    ImageWriterTools.writeImage(server, file.getAbsolutePath())
+                else
+                    ImageWriterTools.writeImage(server, request, file.getAbsolutePath())
             } finally {
                 server.close()
             }
@@ -1113,6 +1159,10 @@ class NearestNeighbourPanel {
 
             def cbSaveData = new CheckBox('Save data with image')
 
+            def comboRegion = new ComboBox<String>()
+            comboRegion.getItems().setAll(REGION_WHOLE, REGION_VIEW, REGION_ANNOTATION)
+            comboRegion.getSelectionModel().selectFirst()
+
             def labelStatus = new Label('')
             labelStatus.setWrapText(true)
             labelStatus.setMaxWidth(360)
@@ -1130,8 +1180,14 @@ class NearestNeighbourPanel {
             else if (!comboField.getItems().isEmpty())
                 comboField.getSelectionModel().selectFirst()
 
-            def btnPrev = new Button('Previous')
-            def btnNext = new Button('Next')
+            def btnPrev = new Button('◀')
+            def btnNext = new Button('▶')
+            btnPrev.setMinWidth(38)
+            btnNext.setMinWidth(38)
+            btnPrev.setStyle('-fx-font-size: 13px;')
+            btnNext.setStyle('-fx-font-size: 13px;')
+            btnPrev.setTooltip(new javafx.scene.control.Tooltip('Previous image'))
+            btnNext.setTooltip(new javafx.scene.control.Tooltip('Next image'))
             btnPrev.setDisable(entries.size() < 2)
             btnNext.setDisable(entries.size() < 2)
             comboField.setDisable(entries.isEmpty())
@@ -1140,6 +1196,8 @@ class NearestNeighbourPanel {
             btnCompute.setMaxWidth(Double.MAX_VALUE)
             def btnStop = new Button('Stop')
             btnStop.setDisable(true)
+            def cbAnnotOnly = new CheckBox('Selected annotation only')
+            cbAnnotOnly.setSelected(true)
 
             // ---- compute + style wiring ----------------------------------------
             // Style-only changes (colours, sizes, links) just repaint — they never
@@ -1196,6 +1254,18 @@ class NearestNeighbourPanel {
                     return
                 }
 
+                // Optionally limit the computation to the selected annotation(s).
+                def clipRois = null
+                if (cbAnnotOnly.isSelected()) {
+                    def sel = imageData.getHierarchy().getSelectionModel().getSelectedObjects()
+                            .findAll { it != null && it.isAnnotation() && it.getROI() != null }
+                    if (!sel) {
+                        labelStatus.setText('Select an annotation first, or untick "Selected annotation only".')
+                        return
+                    }
+                    clipRois = sel.collect { it.getROI() }
+                }
+
                 // Abandon any run still in flight.
                 state.cancelled?.set(true)
                 state.worker?.interrupt()
@@ -1206,8 +1276,8 @@ class NearestNeighbourPanel {
                 labelStatus.setText('Computing…')
                 applyStyle()
 
-                if (state.snap == null || !state.snap.imageData.is(imageData))
-                    state.snap = buildSnapshot(imageData)
+                if (state.snap == null || !state.snap.imageData.is(imageData) || state.snap.clip != clipRois)
+                    state.snap = buildSnapshot(imageData, clipRois)
                 def snap = state.snap
 
                 def direction = comboDirection.getValue()
@@ -1273,7 +1343,7 @@ class NearestNeighbourPanel {
                 def exprs = selector.expressions()
                 if (exprs.size() < 2)
                     return
-                state.snap = buildSnapshot(imageData)
+                state.snap = buildSnapshot(imageData, null)   // batch export is always whole-image
                 applyStyle()
                 def r = computeResult(state.snap, exprs[0], exprs[1], comboDirection.getValue(),
                         (double) (spinnerMax.getValue() ?: 0d), new java.util.concurrent.atomic.AtomicBoolean(false))
@@ -1304,6 +1374,7 @@ class NearestNeighbourPanel {
             comboDirection.valueProperty().addListener({ o, ov, nv -> markStale() })
             selector.onChange = { markStale() }
             spinnerMax.valueProperty().addListener({ o, ov, nv -> markStale() })
+            cbAnnotOnly.selectedProperty().addListener({ o, ov, nv -> markStale() })
 
             def switchTo = { int index ->
                 if (entries.isEmpty())
@@ -1352,7 +1423,7 @@ class NearestNeighbourPanel {
                 try {
                     def base = sanitize(getCurrentViewer()?.getImageData()?.getServer()?.getMetadata()?.getName()) +
                             '_' + sanitize(state.exprSource) + '_to_' + sanitize(state.exprTarget)
-                    writeRendered(new File(dir, base + '.png'))
+                    writeRendered(new File(dir, base + '.png'), comboRegion.getValue())
                     if (cbSaveData.isSelected())
                         writeCsv(new File(dir, base + '.csv'))
                     Dialogs.showInfoNotification(PANEL_TITLE, "Saved to ${dir.getName()}")
@@ -1364,6 +1435,13 @@ class NearestNeighbourPanel {
             def btnSaveAll = new Button('Save all')
             btnSaveAll.setDisable(entries.isEmpty())
             btnSaveAll.setOnAction({ e ->
+                if (!Dialogs.showConfirmDialog(PANEL_TITLE,
+                        "Save all will open, compute and export every image in the project " +
+                        "(${entries.size()} images), one after another.\n\n" +
+                        "Each image must already have its cells segmented and classified — " +
+                        "any image without them will export an empty result.\n\n" +
+                        "This can take a while. Continue?"))
+                    return
                 def dir = chooseDir('Choose an output folder for all fields')
                 if (dir == null)
                     return
@@ -1389,7 +1467,7 @@ class NearestNeighbourPanel {
                                     computeSync()
                                     def base = sanitize(entry.getImageName()) + '_' +
                                             sanitize(state.exprSource) + '_to_' + sanitize(state.exprTarget)
-                                    writeRendered(new File(dir, base + '.png'))
+                                    writeRendered(new File(dir, base + '.png'), REGION_WHOLE)
                                     if (cbSaveData.isSelected())
                                         writeCsv(new File(dir, base + '.csv'))
                                 } finally {
@@ -1433,7 +1511,7 @@ class NearestNeighbourPanel {
             def saveBox = new HBox(8, btnSaveImage, btnSaveAll, cbSaveData)
             saveBox.setAlignment(Pos.CENTER_LEFT)
 
-            def computeBox = new HBox(8, btnCompute, btnStop)
+            def computeBox = new HBox(8, btnCompute, btnStop, cbAnnotOnly)
             computeBox.setAlignment(Pos.CENTER_LEFT)
             HBox.setHgrow(btnCompute, Priority.ALWAYS)
 
@@ -1454,6 +1532,7 @@ class NearestNeighbourPanel {
                     labelled('Line width:', sliderLine),
                     new Separator(),
                     btnMeasure,
+                    labelled('Save area:', comboRegion),
                     saveBox,
                     new Separator(),
                     labelStatus
@@ -1462,7 +1541,7 @@ class NearestNeighbourPanel {
             def stage = new Stage()
             stage.setTitle(PANEL_TITLE)
             stage.initOwner(qupath.getStage())
-            stage.setScene(new Scene(root, 520, 640))
+            stage.setScene(new Scene(root, 680, 680))
             stage.setOnHidden({ e ->
                 for (def v : qupath.getViewerManager().getAllViewers()) {
                     v.getCustomOverlayLayers().remove(overlay)
