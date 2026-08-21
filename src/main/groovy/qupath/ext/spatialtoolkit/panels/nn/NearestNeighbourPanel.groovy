@@ -76,6 +76,8 @@ class NearestNeighbourOverlay extends AbstractOverlay {
     List<double[]> links = new ArrayList<>()      // [x1, y1, x2, y2]
     List<double[]> pointsA = new ArrayList<>()    // [x, y]
     List<double[]> pointsB = new ArrayList<>()
+    List<double[]> heatPoints = new ArrayList<>() // [x, y, distanceMicrons] for the source cells
+    double heatMin = 0, heatMax = 1               // distance range for the heatmap colour scale
 
     java.awt.Color colorA = java.awt.Color.RED
     java.awt.Color colorB = new java.awt.Color(30, 120, 255)
@@ -84,6 +86,16 @@ class NearestNeighbourOverlay extends AbstractOverlay {
     double dotSize = 3.0        // on-screen radius, pixels
     double lineWidth = 1.0      // on-screen stroke width, pixels
     boolean showLinks = true
+
+    // Level-of-detail thresholds, in downsample (image px per screen px). Zooming
+    // out past these hides links (they blur into noise and cost the most) and then
+    // switches the scatter for a distance heatmap. Dots are always thinned to at
+    // most one per small on-screen cell, so a whole-slide view never paints the
+    // same pixels hundreds of times.
+    double linkHideDownsample = 6.0
+    double heatmapDownsample = 16.0
+    double thinGapPx = 2.5      // min on-screen gap between drawn dots, pixels
+    double heatCellPx = 6.0     // on-screen size of a heatmap cell, pixels
 
     NearestNeighbourOverlay(OverlayOptions options) {
         super(options)
@@ -94,7 +106,7 @@ class NearestNeighbourOverlay extends AbstractOverlay {
     void paintOverlay(Graphics2D g, ImageRegion region, double downsample,
                       ImageData<BufferedImage> imageData, boolean paintCompletely) {
 
-        if (links.isEmpty() && pointsA.isEmpty() && pointsB.isEmpty())
+        if (links.isEmpty() && pointsA.isEmpty() && pointsB.isEmpty() && heatPoints.isEmpty())
             return
 
         double radius = Math.max(dotSize * downsample, downsample * 0.5)
@@ -113,12 +125,21 @@ class NearestNeighbourOverlay extends AbstractOverlay {
 
         Graphics2D g2d = (Graphics2D) g.create()
         try {
-            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g2d.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             setAlphaComposite(g2d)
 
+            // Zoomed far out: a scatter of hundreds of thousands of dots is both
+            // unreadable and slow, so show the nearest-neighbour distance as a
+            // heatmap instead.
+            if (downsample >= heatmapDownsample && !heatPoints.isEmpty()) {
+                paintHeatmap(g2d, downsample, x0, y0, x1, y1)
+                return
+            }
+
+            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g2d.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+
             // Links first, so the dots sit on top of the line ends
-            if (showLinks && !links.isEmpty()) {
+            if (showLinks && downsample < linkHideDownsample && !links.isEmpty()) {
                 g2d.setColor(colorLink)
                 g2d.setStroke(new BasicStroke((float) stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND))
                 def line = new Line2D.Double()
@@ -130,24 +151,78 @@ class NearestNeighbourOverlay extends AbstractOverlay {
                 }
             }
 
-            paintDots(g2d, pointsB, colorB, radius, x0, y0, x1, y1)
-            paintDots(g2d, pointsA, colorA, radius, x0, y0, x1, y1)
+            double gap = Math.max(radius, thinGapPx * downsample)
+            paintDots(g2d, pointsB, colorB, radius, gap, x0, y0, x1, y1)
+            paintDots(g2d, pointsA, colorA, radius, gap, x0, y0, x1, y1)
 
         } finally {
             g2d.dispose()
         }
     }
 
+    // Draw each phenotype's dots, but at most one per `gap`-sized cell so that a
+    // zoomed-out view collapses overlapping points instead of overdrawing them.
     private static void paintDots(Graphics2D g2d, List<double[]> pts, java.awt.Color color,
-                                  double radius, double x0, double y0, double x1, double y1) {
+                                  double radius, double gap, double x0, double y0, double x1, double y1) {
         if (pts.isEmpty())
             return
+        boolean thin = gap > 0 && x0 > Double.NEGATIVE_INFINITY && x1 < Double.POSITIVE_INFINITY
+        boolean[] seen = null
+        int rows = 0
+        long gx0 = 0, gy0 = 0
+        if (thin) {
+            int cols = (int) ((x1 - x0) / gap) + 2
+            rows = (int) ((y1 - y0) / gap) + 2
+            seen = new boolean[cols * rows]
+            gx0 = (long) Math.floor(x0 / gap)
+            gy0 = (long) Math.floor(y0 / gap)
+        }
         g2d.setColor(color)
         def ellipse = new Ellipse2D.Double()
         for (double[] p : pts) {
             if (p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1) continue
+            if (thin) {
+                int ix = (int) ((long) Math.floor(p[0] / gap) - gx0)
+                int iy = (int) ((long) Math.floor(p[1] / gap) - gy0)
+                int k = ix * rows + iy
+                if (k < 0 || k >= seen.length) continue
+                if (seen[k]) continue
+                seen[k] = true
+            }
             ellipse.setFrame(p[0] - radius, p[1] - radius, radius * 2, radius * 2)
             g2d.fill(ellipse)
+        }
+    }
+
+    // Aggregate the source cells' nearest-neighbour distances into on-screen cells
+    // and colour each by its mean distance: blue = near, red = far.
+    private void paintHeatmap(Graphics2D g2d, double downsample, double x0, double y0, double x1, double y1) {
+        double cell = heatCellPx * downsample
+        if (cell <= 0)
+            return
+        boolean finite = x0 > Double.NEGATIVE_INFINITY && x1 < Double.POSITIVE_INFINITY
+        def acc = new java.util.HashMap<Long, double[]>()   // key -> [sumDistance, count]
+        for (double[] hp : heatPoints) {
+            if (finite && (hp[0] < x0 || hp[0] > x1 || hp[1] < y0 || hp[1] > y1)) continue
+            long gx = (long) Math.floor(hp[0] / cell)
+            long gy = (long) Math.floor(hp[1] / cell)
+            long key = (gx << 32) | (gy & 0xffffffffL)
+            double[] a = acc.get(key)
+            if (a == null) { a = [0d, 0d] as double[]; acc.put(key, a) }
+            a[0] += hp[2]; a[1] += 1
+        }
+        double range = Math.max(heatMax - heatMin, 1e-9)
+        int size = (int) Math.ceil(cell)
+        g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF)
+        acc.each { Long key, double[] a ->
+            double avg = a[0] / a[1]
+            double t = (avg - heatMin) / range
+            t = t < 0 ? 0d : (t > 1 ? 1d : t)
+            long gx = ((long) key) >> 32
+            long gy = ((long) key) & 0xffffffffL
+            java.awt.Color c = java.awt.Color.getHSBColor((float) ((1.0 - t) * 0.66), 0.85f, 0.9f)
+            g2d.setColor(new java.awt.Color(c.getRed(), c.getGreen(), c.getBlue(), 190))
+            g2d.fillRect((int) Math.floor(gx * cell), (int) Math.floor(gy * cell), size, size)
         }
     }
 }
@@ -736,8 +811,8 @@ class NearestNeighbourPanel {
             boolean calibrated = (boolean) snap.calibrated
             if (cA == 0 || cB == 0) {
                 return [status  : "No cells matched (${exprTextA}: ${cA}, ${exprTextB}: ${cB})".toString(),
-                        pairs   : [], links: [], ptsA: [], ptsB: [], countA: cA, countB: cB,
-                        exprSource: exprTextA, exprTarget: exprTextB]
+                        pairs   : [], links: [], ptsA: [], ptsB: [], heat: [], heatMin: 0d, heatMax: 1d,
+                        countA: cA, countB: cB, exprSource: exprTextA, exprTarget: exprTextB]
             }
 
             // Sub-arrays for the two phenotypes (micron for distances, pixel for drawing).
@@ -798,10 +873,19 @@ class NearestNeighbourPanel {
                 }
             }
 
-            // Overlay geometry
+            // Overlay geometry, plus the source point + distance for the zoomed-out heatmap
             def links = new ArrayList<double[]>(pairs.size())
-            for (def p : pairs)
+            def heat = new ArrayList<double[]>(pairs.size())
+            double hmin = Double.MAX_VALUE, hmax = -Double.MAX_VALUE
+            for (def p : pairs) {
                 links.add([p[3], p[4], p[5], p[6]] as double[])
+                double d = (double) p[2]
+                if (!Double.isNaN(d)) {
+                    heat.add([(double) p[3], (double) p[4], d] as double[])
+                    if (d < hmin) hmin = d
+                    if (d > hmax) hmax = d
+                }
+            }
             def ptsA = new ArrayList<double[]>(cA)
             for (int i = 0; i < cA; i++) ptsA.add([axp[i], ayp[i]] as double[])
             def ptsB = new ArrayList<double[]>(cB)
@@ -821,6 +905,7 @@ class NearestNeighbourPanel {
             }
 
             return [status: status, pairs: pairs, links: links, ptsA: ptsA, ptsB: ptsB,
+                    heat: heat, heatMin: (heat.isEmpty() ? 0d : hmin), heatMax: (heat.isEmpty() ? 1d : hmax),
                     countA: cA, countB: cB, exprSource: exprSource, exprTarget: exprTarget]
         }
 
@@ -1071,6 +1156,9 @@ class NearestNeighbourPanel {
                         overlay.links = r.links ?: []
                         overlay.pointsA = r.ptsA ?: []
                         overlay.pointsB = r.ptsB ?: []
+                        overlay.heatPoints = r.heat ?: []
+                        overlay.heatMin = (double) (r.heatMin ?: 0d)
+                        overlay.heatMax = (double) (r.heatMax ?: 1d)
                         state.pairs = r.pairs ?: []
                         state.exprSource = r.exprSource
                         state.exprTarget = r.exprTarget
@@ -1112,6 +1200,9 @@ class NearestNeighbourPanel {
                     overlay.links = r.links ?: []
                     overlay.pointsA = r.ptsA ?: []
                     overlay.pointsB = r.ptsB ?: []
+                    overlay.heatPoints = r.heat ?: []
+                    overlay.heatMin = (double) (r.heatMin ?: 0d)
+                    overlay.heatMax = (double) (r.heatMax ?: 1d)
                     state.pairs = r.pairs ?: []
                     state.exprSource = r.exprSource
                     state.exprTarget = r.exprTarget
