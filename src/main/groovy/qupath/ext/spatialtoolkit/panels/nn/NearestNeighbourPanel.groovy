@@ -88,6 +88,8 @@ class NearestNeighbourOverlay extends AbstractOverlay {
     private Object heatCacheSource = null
     private double heatBoxMinX = 0, heatBoxMinY = 0, heatBoxMaxX = 0, heatBoxMaxY = 0
     private double heatCountMax = 1               // busiest cell's link count, for the colour scale
+    private java.awt.geom.Area heatClip = null    // cached annotation outline to clip the heatmap to
+    private Object heatClipSource = null
 
     java.awt.Color colorA = java.awt.Color.RED
     java.awt.Color colorB = new java.awt.Color(30, 120, 255)
@@ -141,7 +143,7 @@ class NearestNeighbourOverlay extends AbstractOverlay {
             // unreadable and slow, so show the nearest-neighbour distance as a
             // heatmap instead.
             if (downsample >= heatmapDownsample && !heatPoints.isEmpty()) {
-                paintHeatmap(g2d, downsample, x0, y0, x1, y1)
+                paintHeatmap(g2d, imageData, downsample, x0, y0, x1, y1)
                 return
             }
 
@@ -210,7 +212,8 @@ class NearestNeighbourOverlay extends AbstractOverlay {
     // how far apart they are. The whole analysed region gets a grey base first, so
     // a cell with no links reads as "none" rather than letting the fluorescence
     // show through and look like a hot cell.
-    private void paintHeatmap(Graphics2D g2d, double downsample, double x0, double y0, double x1, double y1) {
+    private void paintHeatmap(Graphics2D g2d, ImageData<BufferedImage> imageData, double downsample,
+                              double x0, double y0, double x1, double y1) {
         double cell = heatCellPx * downsample
         if (cell <= 0 || heatPoints.isEmpty())
             return
@@ -242,16 +245,24 @@ class NearestNeighbourOverlay extends AbstractOverlay {
         }
 
         int alpha = (int) Math.max(0, Math.min(255, heatAlpha))
-        g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF)
 
-        // Grey base over the analysed region ∩ view.
-        double bx0 = Math.max(x0, heatBoxMinX), by0 = Math.max(y0, heatBoxMinY)
-        double bx1 = Math.min(x1, heatBoxMaxX + cell), by1 = Math.min(y1, heatBoxMaxY + cell)
-        if (bx1 > bx0 && by1 > by0) {
-            g2d.setColor(new java.awt.Color(80, 80, 80, alpha))
-            g2d.fillRect((int) Math.floor(bx0), (int) Math.floor(by0),
-                    (int) Math.ceil(bx1 - bx0), (int) Math.ceil(by1 - by0))
+        // Grey base so empty cells read as "none". Clip it (and the cells below) to
+        // the annotations when there are any, so it follows the tissue outline with
+        // a smooth edge instead of a bounding rectangle; otherwise use the box.
+        def clip = annotationClip(imageData)
+        g2d.setColor(new java.awt.Color(80, 80, 80, alpha))
+        if (clip != null) {
+            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g2d.fill(clip)
+            g2d.clip(clip)
+        } else {
+            double bx0 = Math.max(x0, heatBoxMinX), by0 = Math.max(y0, heatBoxMinY)
+            double bx1 = Math.min(x1, heatBoxMaxX + cell), by1 = Math.min(y1, heatBoxMaxY + cell)
+            if (bx1 > bx0 && by1 > by0)
+                g2d.fillRect((int) Math.floor(bx0), (int) Math.floor(by0),
+                        (int) Math.ceil(bx1 - bx0), (int) Math.ceil(by1 - by0))
         }
+        g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF)
 
         int size = (int) Math.ceil(cell)
         boolean finite = x0 > Double.NEGATIVE_INFINITY && x1 < Double.POSITIVE_INFINITY
@@ -268,6 +279,32 @@ class NearestNeighbourOverlay extends AbstractOverlay {
             g2d.setColor(new java.awt.Color(c.getRed(), c.getGreen(), c.getBlue(), alpha))
             g2d.fillRect((int) Math.floor(cx), (int) Math.floor(cy), size, size)
         }
+    }
+
+    // The region to confine the heatmap to: the selected annotations if any are
+    // selected, otherwise all annotations, as one combined shape in image pixels.
+    // Null when the image has no annotations, so the caller falls back to the box.
+    // The Area is cached and rebuilt only when the set of annotation ROIs changes.
+    private java.awt.geom.Area annotationClip(ImageData<BufferedImage> imageData) {
+        def hierarchy = imageData?.getHierarchy()
+        if (hierarchy == null)
+            return null
+        def sel = hierarchy.getSelectionModel().getSelectedObjects()
+                .findAll { it != null && it.isAnnotation() && it.getROI() != null }
+        def anns = sel ? sel : hierarchy.getAnnotationObjects().findAll { it.getROI() != null }
+        if (anns.isEmpty()) {
+            heatClip = null; heatClipSource = null
+            return null
+        }
+        def rois = anns.collect { it.getROI() }
+        if (heatClip == null || rois != heatClipSource) {
+            def area = new java.awt.geom.Area()
+            for (def roi : rois)
+                area.add(new java.awt.geom.Area(roi.getShape()))
+            heatClip = area
+            heatClipSource = rois
+        }
+        return heatClip
     }
 }
 
