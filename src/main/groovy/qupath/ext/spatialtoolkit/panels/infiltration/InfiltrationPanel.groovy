@@ -395,6 +395,12 @@ class InfiltrationPanel {
                 profileRows: [],        // [binStartUm, binEndUm, areaMm2, phenotype, count, density]
                 distances  : [:],       // PathObject -> signed distance in microns
                 tumourName : null,
+                // Cached phenotype-independent work (bands, per-cell distances, bin areas),
+                // rebuilt only when the annotation or geometry parameters change, so a
+                // phenotype change only re-tallies. Plus each cell's markers by PathClass.
+                geom       : null,
+                markers    : null,
+                markersImage: null,
         ]
 
         def pixelSizeOf = { ImageData imageData ->
@@ -424,7 +430,178 @@ class InfiltrationPanel {
         // ---------------------------------------------------------------------------
 
         /**
-         * Recompute bands, per-band counts and the distance profile.
+         * The heavy, phenotype-independent half: band geometries and areas, each cell's
+         * signed distance to the boundary, and bin areas. All of this depends only on the
+         * tumour annotation and the geometry parameters, so it is cached and reused across
+         * phenotype changes. Returns a map the tally step reads.
+         */
+        def buildGeom = { ImageData imageData, PathObject tumour, double bandWidthUm, int nInner,
+                          int nOuter, double binWidthUm, double profileRangeUm, String tissueName, def sig ->
+
+            double pixelSize = pixelSizeOf(imageData)
+            double areaPerPixelMm2 = pixelSize * pixelSize / 1_000_000d
+            double bandWidthPx = bandWidthUm / pixelSize
+
+            def plane = tumour.getROI().getImagePlane()
+            Geometry tumourGeom = tumour.getROI().getGeometry()
+            Geometry clip = imageGeometry(imageData, plane)
+            def tissue = tissueGeometry(imageData, tissueName)
+            if (tissue != null)
+                clip = clip.intersection(tissue)
+
+            // Only cells near the tumour can land in a band or a profile bin; the rest are
+            // irrelevant. Pre-filter with the tumour bounding box grown by the analysis
+            // reach (outermost band or profile range) — a cheap rectangle test — so the
+            // distance computation and tallies run on a few thousand cells, not the whole
+            // slide. The inward reach is covered already: interior cells sit in the box.
+            def troi = tumour.getROI()
+            double reachPx = Math.max(nOuter * bandWidthPx, profileRangeUm / pixelSize) + bandWidthPx
+            double bxMin = troi.getBoundsX() - reachPx
+            double byMin = troi.getBoundsY() - reachPx
+            double bxMax = troi.getBoundsX() + troi.getBoundsWidth() + reachPx
+            double byMax = troi.getBoundsY() + troi.getBoundsHeight() + reachPx
+            def detections = new ArrayList<PathObject>()
+            for (PathObject det : imageData.getHierarchy().getDetectionObjects()) {
+                def r = det.getROI()
+                if (r == null) continue
+                double cx = r.getCentroidX(), cy = r.getCentroidY()
+                if (cx < bxMin || cx > bxMax || cy < byMin || cy > byMax) continue
+                detections.add(det)
+            }
+
+            // ---- Bands (geometry, label, area, ROI) ------------------------------
+            def bandEdges = Bands.edges(bandWidthPx, nInner, nOuter)
+            def bandGeoms = []
+            def bandLabels = []
+            def bandAreas = []
+            def bandROIs = []
+            for (double[] edge : bandEdges) {
+                def g = Bands.band(tumourGeom, edge[0], edge[1], clip)
+                bandGeoms.add(g)
+                bandLabels.add(Bands.label(edge[0], edge[1], pixelSize))
+                bandAreas.add(g.isEmpty() ? 0d : g.getArea() * areaPerPixelMm2)
+                bandROIs.add(g.isEmpty() ? null : GeometryTools.geometryToROI(g, plane))
+            }
+
+            // ---- Signed distance for every cell ----------------------------------
+            // IndexedFacetDistance indexes the boundary once; PreparedGeometry answers
+            // contains() quickly. Negative inside the tumour.
+            def boundary = tumourGeom.getBoundary()
+            def facet = new IndexedFacetDistance(boundary)
+            PreparedGeometry prepared = PreparedGeometryFactory.prepare(tumourGeom)
+            def gf = new GeometryFactory()
+            def distances = [:]
+            for (PathObject det : detections) {
+                def roi = det.getROI()
+                if (roi == null) continue
+                def pt = gf.createPoint(new org.locationtech.jts.geom.Coordinate(roi.getCentroidX(), roi.getCentroidY()))
+                double d = facet.distance(pt) * pixelSize
+                distances[det] = prepared.contains(pt) ? -d : d
+            }
+
+            // ---- Bin areas -------------------------------------------------------
+            int nBins = (int) Math.max(2, Math.round(2 * profileRangeUm / binWidthUm))
+            double startUm = -profileRangeUm
+            def binAreas = new double[nBins]
+            for (int i = 0; i < nBins; i++) {
+                double fromUm = startUm + i * binWidthUm
+                double toUm = fromUm + binWidthUm
+                def g = Bands.band(tumourGeom, fromUm / pixelSize, toUm / pixelSize, clip)
+                binAreas[i] = g.isEmpty() ? 0d : g.getArea() * areaPerPixelMm2
+            }
+
+            return [sig: sig, plane: plane, detections: detections, distances: distances,
+                    bandGeoms: bandGeoms, bandLabels: bandLabels, bandAreas: bandAreas, bandROIs: bandROIs,
+                    nBins: nBins, startUm: startUm, binWidthUm: binWidthUm, binAreas: binAreas,
+                    tumourAreaMm2: tumourGeom.getArea() * areaPerPixelMm2]
+        }
+
+        /** Each cell's markers, one lookup per PathClass rather than per cell. */
+        def markersByClass = { detections ->
+            def m = new HashMap<Object, Set<String>>()
+            for (PathObject det : detections) {
+                def pc = det.getPathClass()
+                if (!m.containsKey(pc))
+                    m.put(pc, Pheno.markersOf(det))
+            }
+            return m
+        }
+
+        /**
+         * The light, phenotype-dependent half: which cells match each phenotype, the
+         * per-band counts, and the distance-binned profile. Reads the cached geometry, so
+         * changing a phenotype only runs this. Returns what the UI renders.
+         */
+        def tally = { Map geom, Map terms, Map markers ->
+            def detections = geom.detections
+
+            def membership = [:]
+            for (String p : terms.keySet())
+                membership[p] = new ArrayList<PathObject>()
+            for (PathObject det : detections) {
+                if (det.getROI() == null) continue
+                def mk = markers.get(det.getPathClass())
+                if (mk == null) mk = Pheno.markersOf(det)
+                for (def e : terms.entrySet()) {
+                    if (Pheno.matches(mk, e.value))
+                        membership[e.key].add(det)
+                }
+            }
+
+            def regionRows = []
+            def bandSeries = [:]
+            for (String p : terms.keySet())
+                bandSeries[p] = []
+            for (int b = 0; b < geom.bandGeoms.size(); b++) {
+                def roi = geom.bandROIs[b]
+                double areaMm2 = geom.bandAreas[b]
+                for (String p : terms.keySet()) {
+                    int count = roi != null ? PathObjectTools.filterByROIContainsCentroid(roi, membership[p]).size() : 0
+                    double density = areaMm2 > 0 ? count / areaMm2 : 0d
+                    regionRows.add([geom.bandLabels[b], p, count, areaMm2, density])
+                    bandSeries[p].add([geom.bandLabels[b], density])
+                }
+            }
+
+            def distances = geom.distances
+            int nBins = (int) geom.nBins
+            double startUm = (double) geom.startUm, binWidthUm = (double) geom.binWidthUm
+            double[] binAreas = (double[]) geom.binAreas
+            def profileRows = []
+            def profileSeries = [:]
+            for (def e : terms.entrySet()) {
+                String p = e.key
+                def counts = new int[nBins]
+                for (PathObject det : membership[p]) {
+                    Double d = distances[det]
+                    if (d == null) continue
+                    int idx = (int) Math.floor((d - startUm) / binWidthUm)
+                    if (idx >= 0 && idx < nBins)
+                        counts[idx]++
+                }
+                def pts = []
+                for (int i = 0; i < nBins; i++) {
+                    double fromUm = startUm + i * binWidthUm
+                    double density = binAreas[i] > 0 ? counts[i] / binAreas[i] : 0d
+                    profileRows.add([fromUm, fromUm + binWidthUm, binAreas[i], p, counts[i], density])
+                    if (binAreas[i] > 0)
+                        pts.add([fromUm + binWidthUm / 2d, density])
+                }
+                profileSeries[p] = pts
+            }
+
+            state.regionRows = regionRows
+            state.profileRows = profileRows
+
+            def counts = terms.keySet().collect { "${it}: ${membership[it].size()}" }.join('   ')
+            def status = String.format('Tumour area %.3f mm²   |   %s', geom.tumourAreaMm2, counts)
+            return [status: status, bandSeries: bandSeries, profileSeries: profileSeries,
+                    bandLabels: geom.bandLabels, bandGeoms: geom.bandGeoms, plane: geom.plane]
+        }
+
+        /**
+         * Orchestrate: reuse the cached geometry when only the phenotype changed, rebuild
+         * it when the annotation or a geometry parameter changed, then tally.
          * Returns [status, bandSeries, profileSeries] for the UI to render.
          */
         def recompute = { List<String> phenotypes, double bandWidthUm, int nInner, int nOuter,
@@ -444,6 +621,7 @@ class InfiltrationPanel {
             // measuring the geometry of a region that no longer exists.
             if (!PathObjectTools.hierarchyContainsObject(imageData.getHierarchy(), tumour)) {
                 state.tumour = null
+                state.geom = null
                 return [status: 'The annotation being used was deleted. Select the new one and press "Use selected annotation".']
             }
 
@@ -456,130 +634,22 @@ class InfiltrationPanel {
             if (terms.isEmpty())
                 return [status: 'Enter at least one phenotype, e.g. CD8+']
 
-            double pixelSize = pixelSizeOf(imageData)
-            double areaPerPixelMm2 = pixelSize * pixelSize / 1_000_000d
-            double bandWidthPx = bandWidthUm / pixelSize
-
-            def plane = tumour.getROI().getImagePlane()
-            Geometry tumourGeom = tumour.getROI().getGeometry()
-            Geometry clip = imageGeometry(imageData, plane)
-            def tissue = tissueGeometry(imageData, tissueName)
-            if (tissue != null)
-                clip = clip.intersection(tissue)
-
-            def detections = imageData.getHierarchy().getDetectionObjects()
-
-            // Cache each cell's phenotype membership once
-            def membership = [:]
-            for (String p : terms.keySet())
-                membership[p] = new ArrayList<PathObject>()
-            for (PathObject det : detections) {
-                if (det.getROI() == null) continue
-                def markers = Pheno.markersOf(det)
-                for (def e : terms.entrySet()) {
-                    if (Pheno.matches(markers, e.value))
-                        membership[e.key].add(det)
-                }
+            // Rebuild the heavy geometry only when its inputs changed; otherwise reuse it
+            // so a phenotype change just re-tallies.
+            def sig = [System.identityHashCode(imageData), System.identityHashCode(tumour),
+                       bandWidthUm, nInner, nOuter, binWidthUm, profileRangeUm, tissueName]
+            if (state.geom == null || state.geom.sig != sig) {
+                state.geom = buildGeom(imageData, tumour, bandWidthUm, nInner, nOuter,
+                        binWidthUm, profileRangeUm, tissueName, sig)
+                state.distances = state.geom.distances
             }
-
-            // ---- Bands -----------------------------------------------------------
-
-            def bandEdges = Bands.edges(bandWidthPx, nInner, nOuter)
-            def bandGeoms = []
-            def bandLabels = []
-            def bandAreas = []
-            for (double[] edge : bandEdges) {
-                def g = Bands.band(tumourGeom, edge[0], edge[1], clip)
-                bandGeoms.add(g)
-                bandLabels.add(Bands.label(edge[0], edge[1], pixelSize))
-                bandAreas.add(g.isEmpty() ? 0d : g.getArea() * areaPerPixelMm2)
+            if (state.markers == null || !imageData.is(state.markersImage)) {
+                state.markers = markersByClass(state.geom.detections)
+                state.markersImage = imageData
             }
-
-            def regionRows = []
-            def bandSeries = [:]
-            for (String p : terms.keySet())
-                bandSeries[p] = []
-            for (int b = 0; b < bandGeoms.size(); b++) {
-                def g = bandGeoms[b]
-                double areaMm2 = bandAreas[b]
-                def roi = g.isEmpty() ? null : GeometryTools.geometryToROI(g, plane)
-                for (String p : terms.keySet()) {
-                    int count = 0
-                    if (roi != null)
-                        count = PathObjectTools.filterByROIContainsCentroid(roi, membership[p]).size()
-                    double density = areaMm2 > 0 ? count / areaMm2 : 0d
-                    regionRows.add([bandLabels[b], p, count, areaMm2, density])
-                    bandSeries[p].add([bandLabels[b], density])
-                }
-            }
-
-            // ---- Signed distance profile ----------------------------------------
-
-            // Distance to the boundary, signed negative inside. IndexedFacetDistance
-            // indexes the boundary once; PreparedGeometry answers contains() quickly.
-            def boundary = tumourGeom.getBoundary()
-            def facet = new IndexedFacetDistance(boundary)
-            PreparedGeometry prepared = PreparedGeometryFactory.prepare(tumourGeom)
-            def gf = new GeometryFactory()
-
-            def distances = [:]
-            for (PathObject det : detections) {
-                def roi = det.getROI()
-                if (roi == null) continue
-                def pt = gf.createPoint(new org.locationtech.jts.geom.Coordinate(roi.getCentroidX(), roi.getCentroidY()))
-                double d = facet.distance(pt) * pixelSize
-                distances[det] = prepared.contains(pt) ? -d : d
-            }
-            state.distances = distances
-
-            // Bin edges spanning the requested range, snapped to the bin width
-            int nBins = (int) Math.max(2, Math.round(2 * profileRangeUm / binWidthUm))
-            double startUm = -profileRangeUm
-
-            // Real area of each bin, so the profile is a density and not a count.
-            // Without this, outer bins look richer purely because they are larger.
-            def binAreas = new double[nBins]
-            for (int i = 0; i < nBins; i++) {
-                double fromUm = startUm + i * binWidthUm
-                double toUm = fromUm + binWidthUm
-                def g = Bands.band(tumourGeom, fromUm / pixelSize, toUm / pixelSize, clip)
-                binAreas[i] = g.isEmpty() ? 0d : g.getArea() * areaPerPixelMm2
-            }
-
-            def profileRows = []
-            def profileSeries = [:]
-            for (def e : terms.entrySet()) {
-                String p = e.key
-                def counts = new int[nBins]
-                for (PathObject det : membership[p]) {
-                    Double d = distances[det]
-                    if (d == null) continue
-                    int idx = (int) Math.floor((d - startUm) / binWidthUm)
-                    if (idx >= 0 && idx < nBins)
-                        counts[idx]++
-                }
-                def pts = []
-                for (int i = 0; i < nBins; i++) {
-                    double fromUm = startUm + i * binWidthUm
-                    double density = binAreas[i] > 0 ? counts[i] / binAreas[i] : 0d
-                    profileRows.add([fromUm, fromUm + binWidthUm, binAreas[i], p, counts[i], density])
-                    // Plot at the bin centre
-                    if (binAreas[i] > 0)
-                        pts.add([fromUm + binWidthUm / 2d, density])
-                }
-                profileSeries[p] = pts
-            }
-
-            state.regionRows = regionRows
-            state.profileRows = profileRows
             state.tumourName = tumour.getName() ?: (tumour.getPathClass()?.toString() ?: 'tumour')
 
-            double tumourAreaMm2 = tumourGeom.getArea() * areaPerPixelMm2
-            def counts = terms.keySet().collect { "${it}: ${membership[it].size()}" }.join('   ')
-            def status = String.format('Tumour area %.3f mm²   |   %s', tumourAreaMm2, counts)
-
-            return [status: status, bandSeries: bandSeries, profileSeries: profileSeries,
-                    bandLabels: bandLabels, bandGeoms: bandGeoms, plane: plane]
+            return tally(state.geom, terms, state.markers)
         }
 
         // ---------------------------------------------------------------------------
