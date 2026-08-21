@@ -55,6 +55,7 @@ import javax.imageio.ImageIO
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.prep.PreparedGeometryFactory
 import qupath.fx.dialogs.Dialogs
 import qupath.lib.objects.PathObject
 import qupath.lib.objects.classes.PathClassTools
@@ -822,8 +823,36 @@ class SpatialFiguresPanel {
         }
         if (intensityMeasurements.any { Meas.compartmentOf(it) == WHOLE_OBJECT })
             compartmentsPresent.add(WHOLE_OBJECT)
-        def defaultCompartment = [WHOLE_OBJECT, 'Cell', 'Nucleus', 'Cytoplasm', 'Membrane']
+        // Prefer a real whole-cell compartment (Cell) as the fallback default, matching
+        // Phenotype Caller; Whole object only when nothing else is present.
+        def defaultCompartment = ['Cell', 'Nucleus', 'Cytoplasm', 'Membrane', WHOLE_OBJECT]
                 .find { compartmentsPresent.contains(it) } ?: WHOLE_OBJECT
+
+        // Inherit the per-marker compartment the user chose in Phenotype Caller, which
+        // stores it on the image (key spatialtoolkit.phenotype.v1). This is an
+        // independent script, so read that property rather than sharing live state.
+        // Keys are lower-cased for a forgiving match; the no-compartment label differs
+        // between the tools, so normalise it to this tool's WHOLE_OBJECT.
+        def phenotypeCompartments = { imgData ->
+            def out = [:]
+            try {
+                def raw = imgData?.getProperty('spatialtoolkit.phenotype.v1')
+                if (!(raw instanceof String) || ((String) raw).isEmpty())
+                    return out
+                ((String) raw).split('\u001E').each { rec ->
+                    if (!rec) return
+                    int i = rec.indexOf('\u001F')
+                    if (i <= 0) return
+                    String k = rec.substring(0, i), val = rec.substring(i + 1)
+                    def mm = (k =~ /^row\.(.+)\.compartment$/)
+                    if (mm.find() && val)
+                        out[mm.group(1).toLowerCase()] = val.startsWith('Whole object') ? WHOLE_OBJECT : val
+                }
+            } catch (Exception ignored) {
+            }
+            return out
+        }
+        def inheritedComp = phenotypeCompartments(imageData)
 
         // Marker short names from channels (skip DAPI / AF), falling back to classifications
         def channelMarkers = channels.collect { Meas.shortMarker(it) }.findAll { name ->
@@ -841,7 +870,26 @@ class SpatialFiguresPanel {
                 scopeAnns      : [],       // selected annotations driving Distance / Proportion
                 lastOutDir     : null,
                 running        : new AtomicBoolean(false),
-                thresholdsFile : null
+                thresholdsFile : null,
+                // Distance tab: cached scope snapshot (coords + per-cell markers) so a
+                // phenotype change re-filters arrays instead of re-parsing every cell, plus
+                // the background worker and a generation counter to drop stale results.
+                distSnap       : null,
+                markersByClass : null,
+                distWorker     : null,
+                distCancelled  : null,
+                distJobGen     : 0,
+                // Proportion tab: cache of cells per annotation ROI, plus its own background
+                // worker and generation counter.
+                annCells       : null,
+                propWorker     : null,
+                propCancelled  : null,
+                propJobGen     : 0,
+                // Only recompute the tab the user is actually looking at; the other waits,
+                // marked stale, until its tab is shown.
+                activeTab      : null,
+                distStale      : false,
+                propStale      : false,
         ]
 
         // ---------------------------------------------------------------------------
@@ -949,16 +997,37 @@ class SpatialFiguresPanel {
         /** Cells whose centroid falls inside the annotation ROI. */
         def cellsInAnnotation = { PathObject ann ->
             if (ann == null || ann.getROI() == null) return []
-            def g = ann.getROI().getGeometry()
+            def roi = ann.getROI()
+
+            // Cache per ROI identity. ROIs are immutable, so editing the annotation swaps
+            // in a new one and the cache misses (recomputing only the changed annotation);
+            // adding an annotation reuses the cached lists of the others.
+            def cache = state.annCells
+            if (cache == null) { cache = [:]; state.annCells = cache }
+            def key = System.identityHashCode(roi)
+            def hit = cache[key]
+            if (hit != null) return hit
+
+            def g = roi.getGeometry()
+            def prepared = PreparedGeometryFactory.prepare(g)
             def factory = g.getFactory()
-            return detections.findAll { det ->
+            // Bounding box, so most cells are rejected by a cheap rectangle test before the
+            // point-in-polygon check; PreparedGeometry indexes the rest.
+            double bx0 = roi.getBoundsX(), by0 = roi.getBoundsY()
+            double bx1 = bx0 + roi.getBoundsWidth(), by1 = by0 + roi.getBoundsHeight()
+            def out = []
+            for (PathObject det : detections) {
                 def r = det.getROI()
+                double cx = r.getCentroidX(), cy = r.getCentroidY()
+                if (cx < bx0 || cx > bx1 || cy < by0 || cy > by1) continue
                 try {
-                    g.contains(factory.createPoint(new Coordinate(r.getCentroidX(), r.getCentroidY())))
+                    if (prepared.contains(factory.createPoint(new Coordinate(cx, cy))))
+                        out.add(det)
                 } catch (Exception ignored) {
-                    false
                 }
             }
+            cache[key] = out
+            return out
         }
 
         /**
@@ -977,6 +1046,134 @@ class SpatialFiguresPanel {
                 }
             }
             return out
+        }
+
+        /** Each cell's markers, parsed once per PathClass rather than once per cell. */
+        def markersByClassOf = { List<PathObject> cells ->
+            def m = new HashMap<Object, Set<String>>()
+            for (PathObject det : cells) {
+                def pc = det.getPathClass()
+                if (!m.containsKey(pc))
+                    m.put(pc, Pheno.markersOf(det))
+            }
+            return m
+        }
+
+        /** Pack a cell list into arrays: micron centroids, the PathObject (an opaque
+         *  exclude key later), and each cell's markers (looked up per PathClass). */
+        def packCells = { List cells, Map markersByClass ->
+            int n = cells.size()
+            double[] xu = new double[n], yu = new double[n]
+            PathObject[] objs = new PathObject[n]
+            Set[] markers = new Set[n]
+            cells.eachWithIndex { c, i ->
+                def det = (PathObject) c
+                def r = det.getROI()
+                xu[i] = r.getCentroidX() * pxUm
+                yu[i] = r.getCentroidY() * pxUm
+                objs[i] = det
+                def mk = markersByClass.get(det.getPathClass())
+                markers[i] = mk != null ? mk : Pheno.markersOf(det)
+            }
+            return [n: n, xu: xu, yu: yu, objs: objs, markers: markers]
+        }
+
+        /** Per-annotation packed arrays, cached by ROI identity. Adding an annotation only
+         *  packs the new one; the large already-selected ones are reused untouched. */
+        def annData = { PathObject ann, Map markersByClass ->
+            def roi = ann?.getROI()
+            if (roi == null) return [n: 0, xu: new double[0], yu: new double[0], objs: new PathObject[0], markers: new Set[0]]
+            def cache = state.annData
+            if (cache == null) { cache = [:]; state.annData = cache }
+            def key = System.identityHashCode(roi)
+            def hit = cache[key]
+            if (hit != null) return hit
+            def d = packCells(cellsInAnnotation(ann), markersByClass)
+            cache[key] = d
+            return d
+        }
+
+        /** Whole-image packed arrays, cached once. */
+        def annDataWhole = { Map markersByClass ->
+            if (state.annDataWhole != null) return state.annDataWhole
+            def d = packCells(detections, markersByClass)
+            state.annDataWhole = d
+            return d
+        }
+
+        /** Distance snapshot for the current scope: the whole-image pack when nothing is
+         *  selected, otherwise the union of the per-annotation packs, de-duplicated. Only
+         *  the (cheap) union assembly is redone when the scope changes; the per-annotation
+         *  packs are cached. */
+        def distSnapshotForScope = { List anns, Map markersByClass ->
+            if (anns == null || anns.isEmpty())
+                return annDataWhole(markersByClass)
+            def seen = new HashSet()
+            def xs = new ArrayList(), ys = new ArrayList(), os = new ArrayList(), ms = new ArrayList()
+            for (PathObject ann : anns) {
+                def d = annData(ann, markersByClass)
+                int m = (int) d.n
+                double[] dxu = (double[]) d.xu, dyu = (double[]) d.yu
+                PathObject[] dobjs = (PathObject[]) d.objs
+                Set[] dmk = (Set[]) d.markers
+                for (int i = 0; i < m; i++) {
+                    if (seen.add(System.identityHashCode(dobjs[i]))) {
+                        xs.add(dxu[i]); ys.add(dyu[i]); os.add(dobjs[i]); ms.add(dmk[i])
+                    }
+                }
+            }
+            int n = xs.size()
+            double[] xu = new double[n], yu = new double[n]
+            PathObject[] objs = new PathObject[n]
+            Set[] markers = new Set[n]
+            for (int i = 0; i < n; i++) { xu[i] = xs[i]; yu[i] = ys[i]; objs[i] = os[i]; markers[i] = ms[i] }
+            return [n: n, xu: xu, yu: yu, objs: objs, markers: markers]
+        }
+
+        /**
+         * Nearest-neighbour distance from each A to the closest B, computed purely from a
+         * snapshot's arrays — safe off the FX thread. Returns sorted distances plus the
+         * export pairs, or null if cancelled.
+         */
+        def computeDistResult = { Map snap, List termsA, List termsB, double maxD, cancelled ->
+            int n = (int) snap.n
+            double[] xu = (double[]) snap.xu, yu = (double[]) snap.yu
+            PathObject[] objs = (PathObject[]) snap.objs
+            Set[] markers = (Set[]) snap.markers
+
+            int cA = 0, cB = 0
+            for (int i = 0; i < n; i++) {
+                if (Pheno.matches(markers[i], termsA)) cA++
+                if (Pheno.matches(markers[i], termsB)) cB++
+            }
+            if (cancelled.get()) return null
+            if (cA == 0 || cB == 0)
+                return [countA: cA, countB: cB, dists: [], pairs: []]
+
+            int[] aIdx = new int[cA]
+            double[] bxs = new double[cB], bys = new double[cB]
+            PathObject[] bObjs = new PathObject[cB]
+            int ta = 0, tb = 0
+            for (int i = 0; i < n; i++) {
+                if (Pheno.matches(markers[i], termsA)) aIdx[ta++] = i
+                if (Pheno.matches(markers[i], termsB)) { bxs[tb] = xu[i]; bys[tb] = yu[i]; bObjs[tb] = objs[i]; tb++ }
+            }
+
+            def grid = new SpatialGrid(bxs, bys, bObjs)
+            def dists = []
+            def pairs = []
+            for (int t = 0; t < cA; t++) {
+                if ((t & 8191) == 0 && cancelled.get()) return null
+                int i = aIdx[t]
+                int idx = grid.nearest(xu[i], yu[i], maxD, objs[i])
+                if (idx < 0) continue
+                double d = grid.distUm(idx, xu[i], yu[i])
+                dists.add(d)
+                pairs.add([objs[i], bObjs[idx], d, xu[i], yu[i], bxs[idx], bys[idx]])
+            }
+            if (cancelled.get()) return null
+            dists.sort()
+            return [countA: cA, countB: cB, dists: dists, pairs: pairs]
         }
 
         // ---------------------------------------------------------------------------
@@ -1022,8 +1219,13 @@ class SpatialFiguresPanel {
             def applyScope = { List<PathObject> anns ->
                 state.scopeAnns = anns ?: []
                 describeScope()
-                recomputeDistanceRef.run.call()
-                recomputeProportionRef.run.call()
+                // Recompute only the tab in view; the other is marked stale and catches up
+                // when shown. Avoids, e.g., re-assembling a huge Distance snapshot while the
+                // user is only looking at Proportion.
+                state.distStale = true
+                state.propStale = true
+                if (state.activeTab == 'Distance') recomputeDistanceRef.run.call()
+                else if (state.activeTab == 'Proportion') recomputeProportionRef.run.call()
             }
 
             def refreshScopeFromSelection = {
@@ -1067,11 +1269,16 @@ class SpatialFiguresPanel {
                     Meas.measurementFor(intensityMeasurements, ch, c) != null ||
                             Meas.measurementFor(intensityMeasurements, m, c) != null
                 }
+                // Prefer the compartment this marker was gated on in Phenotype Caller,
+                // when that compartment is actually available here.
+                def want = inheritedComp[m?.toLowerCase()]
                 if (!available.isEmpty()) {
                     combo.getItems().setAll(available)
-                    combo.getSelectionModel().select(available.contains(defaultCompartment) ? defaultCompartment : available[0])
+                    def pick = (want != null && available.contains(want)) ? want
+                            : (available.contains(defaultCompartment) ? defaultCompartment : available[0])
+                    combo.getSelectionModel().select(pick)
                 } else {
-                    combo.getSelectionModel().select(defaultCompartment)
+                    combo.getSelectionModel().select(want ?: defaultCompartment)
                 }
                 markerChecks[m] = cb
                 compartmentCombos[m] = combo
@@ -1228,102 +1435,118 @@ class SpatialFiguresPanel {
             def labelDistStatus = new Label()
             labelDistStatus.setWrapText(true)
 
+            // Snapshot the scope on the FX thread (touches the hierarchy), then run the
+            // nearest-neighbour work on a background thread so a phenotype/target change
+            // never freezes QuPath. The snapshot is cached per scope and the markers are
+            // parsed once per PathClass, so re-filtering for a new phenotype is cheap.
             def recomputeDistance = {
+                state.distStale = false
                 def exprs = distSelector.expressions()
-                state.pairs = []
-                distChart.getData().clear()
                 if (exprs.size() < 2) {
+                    state.pairs = []; distChart.getData().clear()
                     labelDistStatus.setText('Select two different phenotypes.')
                     return
                 }
                 def exprA = exprs[0], exprB = exprs[1]
                 if (exprA == exprB) {
+                    state.pairs = []; distChart.getData().clear()
                     labelDistStatus.setText('Source and target must differ.')
                     return
                 }
                 def termsA = Pheno.parseExpression(exprA)
                 def termsB = Pheno.parseExpression(exprB)
-                def scoped = cellsInScope()
-                def listA = [], listB = []
-                for (PathObject det : scoped) {
-                    def mk = Pheno.markersOf(det)
-                    if (Pheno.matches(mk, termsA)) listA.add(det)
-                    if (Pheno.matches(mk, termsB)) listB.add(det)
-                }
-                def scopeAnns = state.scopeAnns as List
-                def scopeNote = (scopeAnns == null || scopeAnns.isEmpty())
-                        ? 'whole image' : "${scopeAnns.size()} annotation(s)"
-                if (listA.isEmpty() || listB.isEmpty()) {
-                    labelDistStatus.setText("Matched A=${listA.size()}, B=${listB.size()} in ${scopeNote}. Nothing to plot.")
-                    return
-                }
-                double[] bxs = new double[listB.size()], bys = new double[listB.size()]
-                PathObject[] bObjs = new PathObject[listB.size()]
-                for (int j = 0; j < listB.size(); j++) {
-                    def r = listB[j].getROI()
-                    bxs[j] = r.getCentroidX() * pxUm
-                    bys[j] = r.getCentroidY() * pxUm
-                    bObjs[j] = listB[j]
-                }
-                def grid = new SpatialGrid(bxs, bys, bObjs)
+
+                // Abandon any run still in flight.
+                state.distCancelled?.set(true)
+                state.distJobGen = (state.distJobGen as int) + 1
+                int gen = state.distJobGen as int
+
+                // Markers cache (once per image) and scope snapshot (rebuilt when the set of
+                // scope annotations changes), both on FX before the background work.
+                if (state.markersByClass == null)
+                    state.markersByClass = markersByClassOf(detections)
+                // Per-annotation packs are cached, so only the (cheap) union assembly is
+                // redone when the scope changes; the big already-selected ones are reused.
+                def snap = distSnapshotForScope(state.scopeAnns as List, state.markersByClass)
                 double maxD = (spinMaxDist.getValue() ?: 0d) as double
-                def dists = []
-                def pairs = []
-                for (PathObject a : listA) {
-                    def r = a.getROI()
-                    double ax = r.getCentroidX() * pxUm, ay = r.getCentroidY() * pxUm
-                    int idx = grid.nearest(ax, ay, maxD, a)
-                    if (idx < 0) continue
-                    double d = grid.distUm(idx, ax, ay)
-                    dists.add(d)
-                    def b = bObjs[idx]
-                    def br = b.getROI()
-                    pairs.add([a, b, d, ax, ay, br.getCentroidX() * pxUm, br.getCentroidY() * pxUm])
-                }
-                state.pairs = pairs
-                if (dists.isEmpty()) {
-                    labelDistStatus.setText("A=${listA.size()}, B=${listB.size()}, no pairs within limit.")
-                    return
-                }
-                dists.sort()
-                int nBins = spinBins.getValue() ?: 40
-                double lo = 0, hi = dists[-1]
-                if (hi <= lo) hi = lo + 1
-                double width = (hi - lo) / nBins
-                def counts = new int[nBins]
-                for (double d : dists) {
-                    int b = (int) ((d - lo) / width)
-                    if (b >= nBins) b = nBins - 1
-                    if (b < 0) b = 0
-                    counts[b]++
-                }
-                def series = new XYChart.Series<Number, Number>()
-                series.setName(cbEcdf.isSelected() ? 'ECDF' : 'Histogram')
-                if (cbEcdf.isSelected()) {
-                    distY.setLabel('Cumulative fraction')
-                    int n = dists.size()
-                    for (int i = 0; i < n; i++)
-                        series.getData().add(new XYChart.Data<Number, Number>((Number) dists[i], (Number) ((i + 1) / (double) n)))
-                } else {
-                    distY.setLabel('Count')
-                    for (int i = 0; i < nBins; i++) {
-                        double centre = lo + (i + 0.5) * width
-                        series.getData().add(new XYChart.Data<Number, Number>((Number) centre, (Number) counts[i]))
+                int nBins = (spinBins.getValue() ?: 40) as int
+                boolean ecdf = cbEcdf.isSelected()
+                def scopeAnns = state.scopeAnns as List
+                def scopeNote = (scopeAnns == null || scopeAnns.isEmpty()) ? 'whole image' : "${scopeAnns.size()} annotation(s)"
+                labelDistStatus.setText('Computing…')
+
+                def cancelled = new AtomicBoolean(false)
+                state.distCancelled = cancelled
+                def worker = new Thread({
+                    def result = null
+                    Throwable err = null
+                    try { result = computeDistResult(snap, termsA, termsB, maxD, cancelled) }
+                    catch (Throwable t) { err = t }
+                    def r = result, e = err
+                    Platform.runLater {
+                        if (gen != (state.distJobGen as int)) return
+                        if (cancelled.get() || r == null) { labelDistStatus.setText('Stopped.'); return }
+                        if (e != null) { labelDistStatus.setText('Compute failed: ' + e.getClass().getSimpleName()); return }
+                        state.pairs = r.pairs
+                        distChart.getData().clear()
+                        int cA = (int) r.countA, cB = (int) r.countB
+                        def dists = r.dists
+                        if (cA == 0 || cB == 0) {
+                            labelDistStatus.setText("Matched A=${cA}, B=${cB} in ${scopeNote}. Nothing to plot.")
+                            return
+                        }
+                        if (dists.isEmpty()) {
+                            labelDistStatus.setText("A=${cA}, B=${cB}, no pairs within limit.")
+                            return
+                        }
+                        double lo = 0, hi = dists[-1]
+                        if (hi <= lo) hi = lo + 1
+                        double width = (hi - lo) / nBins
+                        def series = new XYChart.Series<Number, Number>()
+                        series.setName(ecdf ? 'ECDF' : 'Histogram')
+                        if (ecdf) {
+                            distY.setLabel('Cumulative fraction')
+                            int nn = dists.size()
+                            for (int i = 0; i < nn; i++)
+                                series.getData().add(new XYChart.Data<Number, Number>((Number) dists[i], (Number) ((i + 1) / (double) nn)))
+                        } else {
+                            distY.setLabel('Count')
+                            def counts = new int[nBins]
+                            for (double d : dists) {
+                                int b = (int) ((d - lo) / width)
+                                if (b >= nBins) b = nBins - 1
+                                if (b < 0) b = 0
+                                counts[b]++
+                            }
+                            for (int i = 0; i < nBins; i++) {
+                                double centre = lo + (i + 0.5) * width
+                                series.getData().add(new XYChart.Data<Number, Number>((Number) centre, (Number) counts[i]))
+                            }
+                        }
+                        distChart.getData().add(series)
+                        double median = dists.size() % 2 == 1 ? dists[(int) (dists.size() / 2)]
+                                : (dists[(int) (dists.size() / 2) - 1] + dists[(int) (dists.size() / 2)]) / 2.0
+                        labelDistStatus.setText(String.format(
+                                '%s → %s · A=%d B=%d links=%d · median %.1f µm · max %.1f µm · %s',
+                                exprA, exprB, cA, cB, dists.size(), median, dists[-1], scopeNote))
                     }
-                }
-                distChart.getData().add(series)
-                double median = dists.size() % 2 == 1 ? dists[(int) (dists.size() / 2)]
-                        : (dists[(int) (dists.size() / 2) - 1] + dists[(int) (dists.size() / 2)]) / 2.0
-                labelDistStatus.setText(String.format(
-                        '%s → %s · A=%d B=%d links=%d · median %.1f µm · max %.1f µm · %s',
-                        exprA, exprB, listA.size(), listB.size(), dists.size(), median, dists[-1], scopeNote))
+                }, 'spatial-figures-distance')
+                worker.setDaemon(true)
+                state.distWorker = worker
+                worker.start()
             }
 
-            recomputeDistanceRef.run = recomputeDistance
-            distSelector.onChange = { Platform.runLater(recomputeDistance) }
-            spinMaxDist.valueProperty().addListener({ o, ov, nv -> recomputeDistance() })
-            spinBins.valueProperty().addListener({ o, ov, nv -> recomputeDistance() })
-            cbEcdf.selectedProperty().addListener({ o, ov, nv -> recomputeDistance() })
+            // Coalesce bursts (toggling markers, dragging a spinner, selection changes)
+            // into a single background compute a beat later.
+            def distPause = new javafx.animation.PauseTransition(javafx.util.Duration.millis(250))
+            distPause.setOnFinished({ e -> recomputeDistance() })
+            def scheduleDist = { distPause.playFromStart() }
+
+            recomputeDistanceRef.run = scheduleDist
+            distSelector.onChange = { scheduleDist() }
+            spinMaxDist.valueProperty().addListener({ o, ov, nv -> scheduleDist() })
+            spinBins.valueProperty().addListener({ o, ov, nv -> scheduleDist() })
+            cbEcdf.selectedProperty().addListener({ o, ov, nv -> scheduleDist() })
 
             def btnDistPng = new Button('Export PNG')
             btnDistPng.setOnAction({ e ->
@@ -1411,85 +1634,125 @@ class SpatialFiguresPanel {
             def labelPropStatus = new Label()
             labelPropStatus.setWrapText(true)
 
+            // Build the columns and each cell's markers on the FX thread (cellsInAnnotation
+            // is cached/pre-filtered now), then count phenotype membership on a background
+            // thread so the panel and QuPath stay responsive.
             def recomputeProportion = {
+                state.propStale = false
                 def exprs = propSelector.expressions()
-                state.propRows = []
-                propChart.getData().clear()
                 if (exprs.isEmpty()) {
+                    state.propRows = []; propChart.getData().clear()
                     labelPropStatus.setText('Add at least one phenotype.')
                     return
                 }
 
+                state.propCancelled?.set(true)
+                state.propJobGen = (state.propJobGen as int) + 1
+                int gen = state.propJobGen as int
+
+                if (state.markersByClass == null)
+                    state.markersByClass = markersByClassOf(detections)
+                def mbc = state.markersByClass
+
+                // Reuse the cached per-annotation packs, so adding an annotation only packs
+                // the new one instead of re-walking every already-selected column.
                 def anns = state.scopeAnns as List
-                def columns = []   // [label, List<PathObject> cells]
+                def columnsSnap = []   // [label, Set[] markers]
                 if (anns == null || anns.isEmpty()) {
-                    columns.add(['Whole image', detections])
+                    columnsSnap.add(['Whole image', annDataWhole(mbc).markers])
                 } else {
                     def labels = uniqueAnnotationLabels(anns)
                     anns.eachWithIndex { PathObject ann, int i ->
-                        columns.add([labels[i], cellsInAnnotation(ann)])
+                        columnsSnap.add([labels[i], annData(ann, mbc).markers])
                     }
                 }
-
                 def parsed = exprs.collect { [expr: it, terms: Pheno.parseExpression(it)] }
-                // One series per phenotype, plus Other
-                def seriesByPheno = [:]
-                parsed.each { p ->
-                    def s = new XYChart.Series<String, Number>()
-                    s.setName(p.expr as String)
-                    seriesByPheno[p.expr] = s
-                }
-                def otherSeries = new XYChart.Series<String, Number>()
-                otherSeries.setName('Other')
+                boolean wholeImage = (anns == null || anns.isEmpty())
+                labelPropStatus.setText('Computing…')
 
-                def rows = []
-                int emptyCols = 0
-                for (def col : columns) {
-                    String cat = col[0] as String
-                    def cells = col[1] as List
-                    int total = cells.size()
-                    if (total == 0) {
-                        emptyCols++
-                        parsed.each { p -> seriesByPheno[p.expr].getData().add(new XYChart.Data<String, Number>(cat, 0)) }
-                        otherSeries.getData().add(new XYChart.Data<String, Number>(cat, 0))
-                        continue
+                def cancelled = new AtomicBoolean(false)
+                state.propCancelled = cancelled
+                def worker = new Thread({
+                    def result = null
+                    Throwable err = null
+                    try {
+                        def rows = []
+                        def dataByExpr = [:]
+                        parsed.each { p -> dataByExpr[p.expr] = [] }
+                        def otherData = []
+                        int emptyCols = 0
+                        long totalCells = 0
+                        for (def col : columnsSnap) {
+                            if (cancelled.get()) return
+                            String cat = col[0] as String
+                            Set[] mks = (Set[]) col[1]
+                            int total = mks.length
+                            totalCells += total
+                            if (total == 0) {
+                                emptyCols++
+                                parsed.each { p -> dataByExpr[p.expr].add([cat, 0d]) }
+                                otherData.add([cat, 0d])
+                                continue
+                            }
+                            def counts = [:]
+                            parsed.each { p -> counts[p.expr] = 0 }
+                            int other = 0
+                            for (int i = 0; i < total; i++) {
+                                def hit = parsed.find { Pheno.matches(mks[i], it.terms) }
+                                if (hit != null) counts[hit.expr] = (counts[hit.expr] as int) + 1
+                                else other++
+                            }
+                            parsed.each { p ->
+                                int c = counts[p.expr] as int
+                                double pct = 100.0 * c / total
+                                dataByExpr[p.expr].add([cat, pct])
+                                rows.add([imageName, cat, p.expr as String, c, total, pct])
+                            }
+                            double otherPct = 100.0 * other / total
+                            otherData.add([cat, otherPct])
+                            rows.add([imageName, cat, 'Other', other, total, otherPct])
+                        }
+                        result = [rows: rows, dataByExpr: dataByExpr, otherData: otherData,
+                                  emptyCols: emptyCols, nCols: columnsSnap.size(), nCells: totalCells]
+                    } catch (Throwable t) {
+                        err = t
                     }
-                    def counts = [:]
-                    parsed.each { p -> counts[p.expr] = 0 }
-                    int other = 0
-                    for (PathObject det : cells) {
-                        def mk = Pheno.markersOf(det)
-                        def hit = parsed.find { Pheno.matches(mk, it.terms) }
-                        if (hit != null) counts[hit.expr] = (counts[hit.expr] as int) + 1
-                        else other++
+                    def r = result, e = err
+                    Platform.runLater {
+                        if (gen != (state.propJobGen as int)) return
+                        if (cancelled.get() || r == null) {
+                            labelPropStatus.setText(e != null ? 'Compute failed: ' + e.getClass().getSimpleName() : 'Stopped.')
+                            return
+                        }
+                        propChart.getData().clear()
+                        parsed.each { p ->
+                            def s = new XYChart.Series<String, Number>()
+                            s.setName(p.expr as String)
+                            r.dataByExpr[p.expr].each { pt -> s.getData().add(new XYChart.Data<String, Number>((String) pt[0], (Number) pt[1])) }
+                            propChart.getData().add(s)
+                        }
+                        def os = new XYChart.Series<String, Number>()
+                        os.setName('Other')
+                        r.otherData.each { pt -> os.getData().add(new XYChart.Data<String, Number>((String) pt[0], (Number) pt[1])) }
+                        propChart.getData().add(os)
+                        state.propRows = r.rows
+                        labelPropStatus.setText(
+                                "${r.nCols} column(s) · ${r.nCells} cells total · phenotypes stacked to 100%" +
+                                        (r.emptyCols ? " · ${r.emptyCols} empty annotation(s)" : '') +
+                                        (wholeImage ? ' · select annotations above to compare regions' : ''))
                     }
-                    parsed.each { p ->
-                        int c = counts[p.expr] as int
-                        double pct = 100.0 * c / total
-                        seriesByPheno[p.expr].getData().add(new XYChart.Data<String, Number>(cat, (Number) pct))
-                        rows.add([imageName, cat, p.expr as String, c, total, pct])
-                    }
-                    double otherPct = 100.0 * other / total
-                    otherSeries.getData().add(new XYChart.Data<String, Number>(cat, (Number) otherPct))
-                    rows.add([imageName, cat, 'Other', other, total, otherPct])
-                }
-
-                parsed.each { p -> propChart.getData().add(seriesByPheno[p.expr]) }
-                propChart.getData().add(otherSeries)
-                state.propRows = rows
-
-                def nCols = columns.size()
-                def nCells = columns.collect { (it[1] as List).size() }.sum()
-                labelPropStatus.setText(
-                        "${nCols} column(s) · ${nCells} cells total · phenotypes stacked to 100%" +
-                                (emptyCols ? " · ${emptyCols} empty annotation(s)" : '') +
-                                ((anns == null || anns.isEmpty())
-                                        ? ' · select annotations above to compare regions'
-                                        : ''))
+                }, 'spatial-figures-proportion')
+                worker.setDaemon(true)
+                state.propWorker = worker
+                worker.start()
             }
 
-            recomputeProportionRef.run = recomputeProportion
-            propSelector.onChange = { Platform.runLater(recomputeProportion) }
+            def propPause = new javafx.animation.PauseTransition(javafx.util.Duration.millis(250))
+            propPause.setOnFinished({ e -> recomputeProportion() })
+            def scheduleProp = { propPause.playFromStart() }
+
+            recomputeProportionRef.run = scheduleProp
+            propSelector.onChange = { scheduleProp() }
 
             def btnPropPng = new Button('Export PNG')
             btnPropPng.setOnAction({ e ->
@@ -2166,6 +2429,18 @@ class SpatialFiguresPanel {
                     new Tab('Proportion', scrollProp),
                     new Tab('Cluster (scimap)', scrollCluster))
             tabs.getTabs().each { it.setClosable(false) }
+
+            // Track the active tab so scope changes only recompute what is on screen, and
+            // catch a stale tab up the moment it is shown.
+            def onTabShown = { String name ->
+                state.activeTab = name
+                if (name == 'Distance' && state.distStale) scheduleDist()
+                else if (name == 'Proportion' && state.propStale) scheduleProp()
+            }
+            tabs.getSelectionModel().selectedItemProperty().addListener({ o, ov, nv ->
+                if (nv != null) onTabShown(nv.getText())
+            })
+            onTabShown(tabs.getSelectionModel().getSelectedItem()?.getText())
 
             labelStatus.setText(
                     'Follow selection (above) links Distance / Proportion to annotations clicked in QuPath. ' +
