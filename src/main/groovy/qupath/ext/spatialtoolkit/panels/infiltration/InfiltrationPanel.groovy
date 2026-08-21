@@ -635,8 +635,11 @@ class InfiltrationPanel {
                 return [status: 'Enter at least one phenotype, e.g. CD8+']
 
             // Rebuild the heavy geometry only when its inputs changed; otherwise reuse it
-            // so a phenotype change just re-tallies.
+            // so a phenotype change just re-tallies. ROIs are immutable, so editing or
+            // moving the annotation swaps in a new ROI object — keying on its identity
+            // makes the cache notice the edit and rebuild.
             def sig = [System.identityHashCode(imageData), System.identityHashCode(tumour),
+                       System.identityHashCode(tumour.getROI()),
                        bandWidthUm, nInner, nOuter, binWidthUm, profileRangeUm, tissueName]
             if (state.geom == null || state.geom.sig != sig) {
                 state.geom = buildGeom(imageData, tumour, bandWidthUm, nInner, nOuter,
@@ -839,6 +842,13 @@ class InfiltrationPanel {
                 }
             }
 
+            // Coalesce bursts — dragging a spinner, or editing/moving the annotation which
+            // fires a stream of hierarchy events — into one refresh a beat later, so the
+            // heavy rebuild runs once when things settle rather than on every increment.
+            def pause = new javafx.animation.PauseTransition(javafx.util.Duration.millis(250))
+            pause.setOnFinished({ e -> refresh() })
+            def scheduleRefresh = { pause.playFromStart() }
+
             /** True if this object can serve as the tumour region. */
             def usableAsTumour = { PathObject o ->
                 o != null && o.isAnnotation() && o.getROI() != null && !o.getROI().isEmpty() &&
@@ -881,11 +891,22 @@ class InfiltrationPanel {
             } as qupath.lib.objects.hierarchy.events.PathObjectSelectionListener
             activeViewer.getHierarchy().getSelectionModel().addPathObjectSelectionListener(selectionListener)
 
+            // Editing or moving the annotation does not change the selection, so also react
+            // to hierarchy changes. The signature keys on the ROI identity, so a genuine
+            // edit rebuilds; our own band annotations only trigger a cheap re-tally.
+            def hierarchyListener = { event ->
+                Platform.runLater {
+                    if (state.tumour != null)
+                        scheduleRefresh()
+                }
+            } as qupath.lib.objects.hierarchy.events.PathObjectHierarchyListener
+            activeViewer.getHierarchy().addListener(hierarchyListener)
+
             [spinBand, spinInner, spinOuter, spinBin, spinRange].each { sp ->
-                sp.valueProperty().addListener({ o, ov, nv -> refresh() })
+                sp.valueProperty().addListener({ o, ov, nv -> scheduleRefresh() })
             }
-            selector.onChange = { refresh() }
-            fieldTissue.setOnAction({ e -> refresh() })
+            selector.onChange = { scheduleRefresh() }
+            fieldTissue.setOnAction({ e -> scheduleRefresh() })
 
             def btnBands = new Button('Create band annotations')
             btnBands.setOnAction({ e ->
@@ -980,6 +1001,7 @@ class InfiltrationPanel {
             stage.setOnHidden({ e ->
                 activeViewer.getHierarchy().getSelectionModel()
                         .removePathObjectSelectionListener(selectionListener)
+                activeViewer.getHierarchy().removeListener(hierarchyListener)
             })
             stage.show()
 
