@@ -62,6 +62,7 @@ def main(work_dir: str) -> int:
     label_key = params.get("label_key", "phenotype")
     workflow_path = os.path.join(work_dir, "phenotype_workflow.csv")
 
+    log("STAGE|Loading cells")
     log(f"INFO|loading cells from {cells_path}")
     import pandas as pd
     import numpy as np
@@ -141,6 +142,7 @@ def main(work_dir: str) -> int:
 
     # ---- phenotype / cluster labels ---------------------------------------
     if method == "leiden":
+        log("STAGE|Leiden clustering (silent for a while on large data)")
         log("INFO|running leiden clustering")
         try:
             adata = sm.tl.cluster(
@@ -161,6 +163,7 @@ def main(work_dir: str) -> int:
             traceback.print_exc()
             return 5
     elif method == "phenotype":
+        log("STAGE|Phenotyping from your rules")
         # Prior-knowledge workflow (same idea as run_scimap_clustering.py)
         if not os.path.isfile(workflow_path):
             log("ERROR|missing phenotype_workflow.csv — fill rules in Spatial Figures")
@@ -263,6 +266,7 @@ def main(work_dir: str) -> int:
     log(f"INFO|n_cells={adata.n_obs} n_labels={n_labels}")
 
     # ---- figures ----------------------------------------------------------
+    log("STAGE|Building figures")
     import matplotlib
 
     matplotlib.use("Agg")
@@ -544,6 +548,7 @@ def main(work_dir: str) -> int:
         p = os.path.join(outdir, name)
         if os.path.isfile(p):
             log(f"FILE|{name}")
+    log("STAGE|Done")
     return 0
 
 

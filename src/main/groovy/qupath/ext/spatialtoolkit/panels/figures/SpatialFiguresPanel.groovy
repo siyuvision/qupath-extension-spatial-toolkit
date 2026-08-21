@@ -509,7 +509,7 @@ class ScimapEnv {
 
 class ScimapFinder {
 
-    static List run(List<String> cmd, long timeoutSeconds, Closure onLine) {
+    static List run(List<String> cmd, long timeoutSeconds, Closure onProc, Closure onLine) {
         try {
             def pb = new ProcessBuilder(cmd)
             pb.redirectErrorStream(true)
@@ -517,6 +517,8 @@ class ScimapFinder {
             // with "LLVM ERROR: Symbol not found: __svml_sqrtf8" unless this is set.
             pb.environment().put('NUMBA_DISABLE_INTEL_SVML', '1')
             def proc = pb.start()
+            // Hand the process out so the panel can Stop it or kill it on close.
+            if (onProc != null) { try { onProc.call(proc) } catch (Exception ignored) {} }
             def out = new StringBuilder()
             def reader = new Thread({
                 proc.inputStream.eachLine { line ->
@@ -625,7 +627,7 @@ class ScimapFinder {
 
     static ScimapEnv probe(String python) {
         def env = new ScimapEnv(path: python)
-        def (int rc, String ver) = run([python, '--version'], 15, null)
+        def (int rc, String ver) = run([python, '--version'], 15, null, null)
         if (rc != 0) { env.problem = 'not runnable'; return env }
         env.pythonVersion = ver.trim().replaceAll(/^Python\s+/, '')
         def probeFile = File.createTempFile('qupath-scimap-probe', '.py')
@@ -653,7 +655,7 @@ if not sm:
         pass
 print("SFINFO|%d.%d|%s" % (sys.version_info[0], sys.version_info[1], sm))
 ''', 'UTF-8')
-        def (int rc2, String out) = run([python, probeFile.absolutePath], 60, null)
+        def (int rc2, String out) = run([python, probeFile.absolutePath], 60, null, null)
         probeFile.delete()
         def line = out.readLines().find { it.startsWith('SFINFO|') }
         if (line == null) {
@@ -890,6 +892,8 @@ class SpatialFiguresPanel {
                 activeTab      : null,
                 distStale      : false,
                 propStale      : false,
+                // The running scimap process, so Stop / closing the panel can kill it.
+                scimapProc     : null,
         ]
 
         // ---------------------------------------------------------------------------
@@ -907,8 +911,9 @@ class SpatialFiguresPanel {
          * Build the cell table for the currently selected markers/compartments.
          * Returns [header: List<String>, rows: List<List>, status: String]
          */
-        def buildCellTable = { List<String> markers, Map<String, String> compartmentByMarker ->
-            def header = ['image', 'cell_id', 'centroid_x_um', 'centroid_y_um', 'classification'] + markers
+        /** Resolve which measurement column feeds each marker, and which markers have
+         *  none. Cheap (markers × compartments), no per-cell work. */
+        def resolveMeas = { List<String> markers, Map<String, String> compartmentByMarker ->
             def measByMarker = [:]
             def missing = []
             for (String m : markers) {
@@ -928,8 +933,27 @@ class SpatialFiguresPanel {
                 if (meas == null) missing.add(m)
                 measByMarker[m] = meas
             }
+            return [measByMarker: measByMarker, missing: missing]
+        }
+
+        /** Status line without building any rows — used to keep opening the tab cheap. */
+        def dataStatusText = { List<String> markers, Map<String, String> compartmentByMarker, int cellCount ->
+            def missing = resolveMeas(markers, compartmentByMarker).missing
+            def s = "${cellCount} cells · ${markers.size()} markers"
+            if (!intensityMeasurements)
+                s += ' · no intensity measurements (XY + classification only)'
+            if (!missing.isEmpty())
+                s += " · no intensity for: ${missing.join(', ')}"
+            return s
+        }
+
+        def buildCellTable = { List<String> markers, Map<String, String> compartmentByMarker, List cells ->
+            def header = ['image', 'cell_id', 'centroid_x_um', 'centroid_y_um', 'classification'] + markers
+            def resolved = resolveMeas(markers, compartmentByMarker)
+            def measByMarker = resolved.measByMarker
+            def missing = resolved.missing
             def rows = []
-            for (PathObject det : detections) {
+            for (PathObject det : cells) {
                 def roi = det.getROI()
                 def row = [
                         imageName,
@@ -1108,6 +1132,12 @@ class SpatialFiguresPanel {
         def distSnapshotForScope = { List anns, Map markersByClass ->
             if (anns == null || anns.isEmpty())
                 return annDataWhole(markersByClass)
+            // Cache the assembled union: changing the phenotype (not the scope) must reuse
+            // it, not re-walk every cell. Keyed on the annotation ROIs, so a scope change or
+            // an annotation edit rebuilds.
+            def key = anns.collect { System.identityHashCode(it.getROI()) }
+            if (state.distSnap != null && state.distSnap.key == key)
+                return state.distSnap
             def seen = new HashSet()
             def xs = new ArrayList(), ys = new ArrayList(), os = new ArrayList(), ms = new ArrayList()
             for (PathObject ann : anns) {
@@ -1127,7 +1157,9 @@ class SpatialFiguresPanel {
             PathObject[] objs = new PathObject[n]
             Set[] markers = new Set[n]
             for (int i = 0; i < n; i++) { xu[i] = xs[i]; yu[i] = ys[i]; objs[i] = os[i]; markers[i] = ms[i] }
-            return [n: n, xu: xu, yu: yu, objs: objs, markers: markers]
+            def result = [n: n, xu: xu, yu: yu, objs: objs, markers: markers, key: key]
+            state.distSnap = result
+            return result
         }
 
         /**
@@ -1305,8 +1337,9 @@ class SpatialFiguresPanel {
                     labelDataStatus.setText('Select at least one marker.')
                     return
                 }
-                def table = buildCellTable(markers, compartmentMap())
-                labelDataStatus.setText(table.status as String)
+                // Just the counts — no per-cell table, so opening the tab and ticking
+                // markers stays instant even on whole-slide images.
+                labelDataStatus.setText(dataStatusText(markers, compartmentMap(), detections.size()))
             }
             markerChecks.values().each { it.selectedProperty().addListener({ o, ov, nv -> refreshDataStatus() }) }
             compartmentCombos.values().each { it.valueProperty().addListener({ o, ov, nv -> refreshDataStatus() }) }
@@ -1319,7 +1352,7 @@ class SpatialFiguresPanel {
                     Dialogs.showErrorMessage(PANEL_TITLE, 'Select at least one marker.')
                     return
                 }
-                def table = buildCellTable(markers, compartmentMap())
+                def table = buildCellTable(markers, compartmentMap(), detections)
                 def chooser = new FileChooser()
                 chooser.setTitle('Save cell table')
                 chooser.setInitialFileName("${imageName}_cell_table.csv")
@@ -1941,53 +1974,65 @@ class SpatialFiguresPanel {
             def cbWriteBack = new CheckBox("Write cluster to measurement '${CLUSTER_MEAS}'")
             cbWriteBack.setSelected(true)
 
-            // ---- Phenotype rules (scimap phenotype_workflow) --------------------
-            // Each row: parent population → assign name if marker gates match.
-            // Marker cells: blank | pos | neg | allpos | allneg | anypos | anyneg
-            def GATE_CHOICES = ['', 'pos', 'neg', 'allpos', 'allneg', 'anypos', 'anyneg']
+            // ---- Phenotype rules -------------------------------------------------
+            // One row per cell type: a name plus a tri-state checkbox per marker
+            // (✓ positive · – negative · blank ignore). These are the types scimap groups
+            // its figures by. Each row becomes a flat scimap phenotype_workflow rule
+            // (parent "all"); use Import rules CSV for advanced nesting / any-all gates.
             def rulesBox = new VBox(4)
-            def rulesRows = []   // List of maps: parentField, nameField, gates[marker]=ComboBox, container
+            def rulesRows = []   // maps: nameField, boxes[marker]=CheckBox, container
 
             def ruleHint = new Label(
-                    'Re-gates from intensity using Phenotype Caller thresholds (Data tab; auto-loaded after Apply). ' +
-                            'pos = intensity above that marker’s full threshold (not the ~65% display floor). ' +
-                            'Rules only name typical phenotypes; unmatched cells become Other. ' +
-                            'Prefer this over classification when marker combos explode.')
+                    'Each row is one cell type. Click a marker to cycle  ✓ positive  →  – negative  →  blank (ignore). ' +
+                            'Re-gated from intensity using Phenotype Caller thresholds (Data tab). ' +
+                            'Cells matching no row become Other.')
             ruleHint.setWrapText(true)
             ruleHint.setStyle('-fx-font-size: 11px; -fx-text-fill: #666;')
 
-            def addRuleRow = { String parent, String pheno, Map<String, String> gateMap ->
-                def markers = selectedMarkers()
-                def rowBox = new HBox(6)
-                rowBox.setAlignment(Pos.CENTER_LEFT)
-                def parentField = new TextField(parent ?: 'all')
-                parentField.setPrefWidth(90)
-                parentField.setPromptText('From')
-                def nameField = new TextField(pheno ?: '')
-                nameField.setPrefWidth(120)
-                nameField.setPromptText('Assign name')
-                def gates = [:]
-                rowBox.getChildren().addAll(new Label('From'), parentField, new Label('→'), nameField)
-                for (String m : markers) {
-                    def cb = new ComboBox<String>()
-                    cb.getItems().addAll(GATE_CHOICES)
-                    def g = gateMap != null ? gateMap[m] : null
-                    cb.getSelectionModel().select(g ?: '')
-                    cb.setPrefWidth(72)
-                    cb.setPromptText(m)
-                    def lab = new Label(m)
-                    lab.setStyle('-fx-font-size: 10px;')
-                    def cell = new VBox(1, lab, cb)
-                    rowBox.getChildren().add(cell)
-                    gates[m] = cb
+            def gateOf = { cb -> cb.isIndeterminate() ? 'neg' : (cb.isSelected() ? 'pos' : '') }
+            def exprOf = { Map boxes, List markers ->
+                def parts = []
+                markers.each { m ->
+                    def g = gateOf(boxes[m])
+                    if (g == 'pos') parts.add(m + '+')
+                    else if (g == 'neg') parts.add(m + '-')
                 }
+                return parts.isEmpty() ? '(any cell)' : parts.join(' & ')
+            }
+
+            def addRuleRow = { String pheno, Map<String, String> gateMap ->
+                def markers = selectedMarkers()
+                def rowBox = new HBox(8)
+                rowBox.setAlignment(Pos.CENTER_LEFT)
+                def nameField = new TextField(pheno ?: '')
+                nameField.setPrefWidth(150)
+                nameField.setPromptText('Type name')
+                def boxes = [:]
+                def exprLabel = new Label()
+                exprLabel.setStyle('-fx-text-fill: #2c6fbb; -fx-font-size: 11px;')
+                exprLabel.setMinWidth(140)
+                def updateExpr = { exprLabel.setText(exprOf(boxes, markers)) }
+                rowBox.getChildren().addAll(new Label('Name'), nameField)
+                for (String m : markers) {
+                    def cb = new CheckBox(m)
+                    cb.setAllowIndeterminate(true)
+                    def g = gateMap != null ? gateMap[m] : null
+                    if (g == 'pos') cb.setSelected(true)
+                    else if (g == 'neg') cb.setIndeterminate(true)
+                    cb.selectedProperty().addListener({ o, ov, nv -> updateExpr() })
+                    cb.indeterminateProperty().addListener({ o, ov, nv -> updateExpr() })
+                    boxes[m] = cb
+                    rowBox.getChildren().add(cb)
+                }
+                rowBox.getChildren().add(exprLabel)
                 def btnDel = new Button('×')
                 btnDel.setOnAction({ e ->
                     rulesRows.removeAll { it.container.is(rowBox) }
                     rulesBox.getChildren().remove(rowBox)
                 })
                 rowBox.getChildren().add(btnDel)
-                def row = [parentField: parentField, nameField: nameField, gates: gates, container: rowBox]
+                updateExpr()
+                def row = [nameField: nameField, boxes: boxes, container: rowBox]
                 rulesRows.add(row)
                 rulesBox.getChildren().add(rowBox)
                 return row
@@ -2006,39 +2051,42 @@ class SpatialFiguresPanel {
                     return
                 }
                 clearRules()
-                def has = { String... names ->
-                    markers.any { m -> names.any { n -> m.equalsIgnoreCase(n) } }
-                }
-                def pick = { String... names ->
-                    markers.find { m -> names.any { n -> m.equalsIgnoreCase(n) } }
-                }
-                // Broad lineages from "all"
-                if (has('CK', 'PanCK', 'EPCAM', 'EpCAM', 'E-cadherin', 'ECAD')) {
-                    def m = pick('CK', 'PanCK', 'EPCAM', 'EpCAM', 'E-cadherin', 'ECAD')
-                    addRuleRow('all', 'Tumor', [(m): 'pos'])
-                }
-                if (has('CD45'))
-                    addRuleRow('all', 'Immune', [(pick('CD45')): 'pos'])
-                if (has('CD8'))
-                    addRuleRow('all', 'T cells', [(pick('CD8')): 'pos'])
-                if (has('CD68', 'CD163')) {
-                    def m = pick('CD68', 'CD163')
-                    addRuleRow('all', 'Macrophages', [(m): 'pos'])
-                }
-                if (has('FoxP3', 'FOXP3'))
-                    addRuleRow('all', 'Treg', [(pick('FoxP3', 'FOXP3')): 'pos'])
-                // Nested refinements (only if parent exists)
-                def parents = rulesRows.collect { it.nameField.getText()?.trim() }.findAll { it }
-                if (parents.contains('T cells') && has('PD1', 'PD-1'))
-                    addRuleRow('T cells', 'PD1+ T', [(pick('PD1', 'PD-1')): 'pos'])
-                if (parents.contains('Tumor') && has('PDL1', 'PD-L1', 'CD274'))
-                    addRuleRow('Tumor', 'PDL1+ Tumor', [(pick('PDL1', 'PD-L1', 'CD274')): 'pos'])
-                if (rulesRows.isEmpty()) {
-                    // Generic one-row-per-marker fallback so the table is never blank
-                    markers.each { m -> addRuleRow('all', m + '+', [(m): 'pos']) }
-                }
+                def has = { String... names -> markers.any { m -> names.any { n -> m.equalsIgnoreCase(n) } } }
+                def pick = { String... names -> markers.find { m -> names.any { n -> m.equalsIgnoreCase(n) } } }
+                if (has('CK', 'PanCK', 'EPCAM', 'EpCAM', 'E-cadherin', 'ECAD'))
+                    addRuleRow('Tumor', [(pick('CK', 'PanCK', 'EPCAM', 'EpCAM', 'E-cadherin', 'ECAD')): 'pos'])
+                if (has('CD45')) addRuleRow('Immune', [(pick('CD45')): 'pos'])
+                if (has('CD8')) addRuleRow('T cells', [(pick('CD8')): 'pos'])
+                if (has('CD68', 'CD163')) addRuleRow('Macrophages', [(pick('CD68', 'CD163')): 'pos'])
+                if (has('FoxP3', 'FOXP3')) addRuleRow('Treg', [(pick('FoxP3', 'FOXP3')): 'pos'])
+                if (rulesRows.isEmpty())
+                    markers.each { m -> addRuleRow(m + '+', [(m): 'pos']) }
                 Dialogs.showInfoNotification(PANEL_TITLE,
-                        "Filled ${rulesRows.size()} starter rule(s). Unmatched cells become Other after Run.")
+                        "Filled ${rulesRows.size()} starter type(s). Cells matching none become Other after Run.")
+            }
+
+            /** Pre-fill one row per phenotype already present in the image's classifications. */
+            def importPhenotypes = {
+                def markers = selectedMarkers()
+                if (markers.isEmpty()) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select markers on the Data tab first.')
+                    return
+                }
+                if (state.markersByClass == null)
+                    state.markersByClass = markersByClassOf(detections)
+                def classes = new LinkedHashSet()
+                detections.each { def pc = it.getPathClass(); if (pc != null) classes.add(pc) }
+                clearRules()
+                int n = 0
+                classes.each { pc ->
+                    def mk = (state.markersByClass.get(pc) ?: []) as Set
+                    def gate = [:]
+                    markers.each { m -> if (mk.contains(m.toLowerCase())) gate[m] = 'pos' }
+                    if (!gate.isEmpty()) { addRuleRow(pc.toString(), gate); n++ }
+                }
+                if (n == 0) addRuleRow('', [:])
+                Dialogs.showInfoNotification(PANEL_TITLE,
+                        "Imported ${n} phenotype(s) from the image's classifications. Rename or tweak markers as needed.")
             }
 
             def collectRulesCsv = {
@@ -2049,15 +2097,12 @@ class SpatialFiguresPanel {
                 sb.append('\n')
                 int kept = 0
                 for (def row : rulesRows) {
-                    def parent = row.parentField.getText()?.trim()
                     def pheno = row.nameField.getText()?.trim()
-                    if (!parent || !pheno) continue
-                    sb.append(escCsv(parent)).append(',').append(escCsv(pheno))
-                    for (String m : markers) {
-                        def cb = row.gates[m]
-                        def g = cb != null ? (cb.getValue() ?: '') : ''
-                        sb.append(',').append(g)
-                    }
+                    if (!pheno) continue
+                    // Flat rules: every type is gated from all cells.
+                    sb.append('all,').append(escCsv(pheno))
+                    for (String m : markers)
+                        sb.append(',').append(gateOf(row.boxes[m]))
                     sb.append('\n')
                     kept++
                 }
@@ -2071,6 +2116,13 @@ class SpatialFiguresPanel {
                 if (header.size() < 2) return
                 def markerCols = header.size() > 2 ? header[2..-1] : []
                 clearRules()
+                // The flat UI only shows pos/neg, so fold scimap's any/all gates into them.
+                def norm = { String v ->
+                    def s = (v ?: '').toLowerCase()
+                    if (s in ['pos', 'allpos', 'anypos']) return 'pos'
+                    if (s in ['neg', 'allneg', 'anyneg']) return 'neg'
+                    return ''
+                }
                 for (int i = 1; i < lines.size(); i++) {
                     def parts = lines[i].split(',', -1).collect { it.replace('"', '').trim() }
                     if (parts.size() < 2) continue
@@ -2079,25 +2131,28 @@ class SpatialFiguresPanel {
                         def val = (j + 2) < parts.size() ? parts[j + 2] : ''
                         if (val) gateMap[m] = val
                     }
-                    // Align to currently selected markers (extra CSV markers ignored)
                     def aligned = [:]
                     selectedMarkers().each { m ->
                         def hit = gateMap.find { k, v -> k.equalsIgnoreCase(m) }
-                        if (hit != null) aligned[m] = hit.value
+                        def g = hit != null ? norm(hit.value as String) : ''
+                        if (g) aligned[m] = g
                     }
-                    addRuleRow(parts[0], parts[1], aligned)
+                    addRuleRow(parts[1], aligned)   // flat: the CSV's parent column is ignored
                 }
             }
 
             def btnFillTemplate = new Button('Fill starter template')
             btnFillTemplate.setOnAction({ e -> fillRuleTemplate() })
-            def btnAddRule = new Button('+ Add rule')
-            btnAddRule.setOnAction({ e -> addRuleRow('all', '', [:]) })
+            def btnImportPheno = new Button('Import phenotypes')
+            btnImportPheno.setTooltip(new Tooltip('Pre-fill one row per phenotype already in the image classifications.'))
+            btnImportPheno.setOnAction({ e -> importPhenotypes() })
+            def btnAddRule = new Button('+ Add type')
+            btnAddRule.setOnAction({ e -> addRuleRow('', [:]) })
             def btnExportRules = new Button('Export rules CSV')
             btnExportRules.setOnAction({ e ->
                 def packed = collectRulesCsv()
                 if ((packed.n as int) == 0) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Add at least one complete rule (From + Assign).')
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Add at least one named type.')
                     return
                 }
                 def chooser = new FileChooser()
@@ -2127,10 +2182,10 @@ class SpatialFiguresPanel {
 
             def rulesScroll = new ScrollPane(rulesBox)
             rulesScroll.setFitToWidth(true)
-            rulesScroll.setPrefHeight(160)
+            rulesScroll.setPrefHeight(300)
             def rulesPanel = new VBox(6,
                     ruleHint,
-                    new HBox(8, btnFillTemplate, btnAddRule, btnImportRules, btnExportRules),
+                    new HBox(8, btnFillTemplate, btnImportPheno, btnAddRule, btnImportRules, btnExportRules),
                     rulesScroll)
             rulesPanel.setPadding(new Insets(4, 0, 4, 0))
 
@@ -2148,15 +2203,47 @@ class SpatialFiguresPanel {
             logArea.setWrapText(true)
             def previewBox = new HBox(8)
             previewBox.setPrefHeight(220)
+            def comboClusterScope = new ComboBox<String>()
+            comboClusterScope.getItems().addAll('All cells', 'Selected annotation')
+            comboClusterScope.getSelectionModel().selectFirst()
+            comboClusterScope.setTooltip(new Tooltip(
+                    'Which cells scimap runs on. "Selected annotation" uses the annotation(s) selected in the viewer.'))
             def btnRunCluster = new Button('Run scimap figures')
+            def btnStopCluster = new Button('Stop')
+            btnStopCluster.setDisable(true)
             def btnOpenOut = new Button('Open output folder')
             btnOpenOut.setDisable(true)
+
+            // Live status banner + elapsed timer, so a quiet log (leiden/UMAP are silent for
+            // minutes) still shows the run is alive, which stage it is in, and when it ends.
+            def labelClusterStatus = new Label('Idle.')
+            labelClusterStatus.setWrapText(true)
+            labelClusterStatus.setStyle('-fx-font-weight: bold;')
+            def clusterState = [startMs: 0L, stage: '', stopped: false]
+            def clusterTimer = new javafx.animation.Timeline(
+                    new javafx.animation.KeyFrame(javafx.util.Duration.seconds(1), { ev ->
+                        long s = (long) ((System.currentTimeMillis() - (clusterState.startMs as long)) / 1000)
+                        labelClusterStatus.setText(String.format('Running… %d:%02d%s',
+                                (int) (s / 60), (int) (s % 60),
+                                clusterState.stage ? '  ·  ' + clusterState.stage : ''))
+                    } as javafx.event.EventHandler))
+            clusterTimer.setCycleCount(javafx.animation.Animation.INDEFINITE)
 
             def appendLog = { String line ->
                 Platform.runLater {
                     logArea.appendText(line + '\n')
+                    // Surface the current phase from the python log into the banner.
+                    def s = line as String
+                    if (s.startsWith('STAGE|')) clusterState.stage = s.substring(6).trim()
+                    else if (s.startsWith('INFO|')) clusterState.stage = s.substring(5).trim()
                 }
             }
+
+            def stopCluster = {
+                clusterState.stopped = true
+                try { (state.scimapProc as Process)?.destroyForcibly() } catch (Exception ignored) {}
+            }
+            btnStopCluster.setOnAction({ e -> stopCluster() })
 
             def findScimapScript = {
                 def prefs = java.util.prefs.Preferences.userRoot().node('qupath/spatial-figures')
@@ -2216,8 +2303,9 @@ class SpatialFiguresPanel {
                 if (method == 'phenotype' && (packedRules.n as int) == 0) {
                     state.running.set(false)
                     Dialogs.showErrorMessage(PANEL_TITLE,
-                            'Label source is phenotype, but no rules are filled.\n\n' +
-                                    'Click Fill starter template, then edit From / Assign / marker gates.')
+                            'Label source is phenotype, but no types are defined.\n\n' +
+                                    'Click Fill starter template or Import phenotypes, then name each row ' +
+                                    'and set its markers (✓ positive / – negative).')
                     return
                 }
                 if (method == 'phenotype' && (state.thresholdsFile == null || !(state.thresholdsFile as File).isFile())) {
@@ -2264,12 +2352,32 @@ class SpatialFiguresPanel {
                 btnRunCluster.setDisable(true)
                 ScimapFinder.remember(env.path)
 
+                // Resolve the cell set on the FX thread (touches the hierarchy) before the
+                // background run: whole image, or the selected annotation(s).
+                def clusterScopeCells = detections
+                if (comboClusterScope.getValue() == 'Selected annotation') {
+                    clusterScopeCells = cellsInScope()
+                    if ((state.scopeAnns as List)?.isEmpty() || clusterScopeCells.isEmpty()) {
+                        Dialogs.showErrorMessage(PANEL_TITLE,
+                                'No annotation selected (or it has no cells). Select one, or choose "All cells".')
+                        btnRunCluster.setDisable(false)
+                        return
+                    }
+                }
+
+                clusterState.startMs = System.currentTimeMillis()
+                clusterState.stage = 'starting'
+                clusterState.stopped = false
+                btnStopCluster.setDisable(false)
+                clusterTimer.playFromStart()
+
                 Thread.start {
                     try {
                         def work = File.createTempFile('spatial-figures-', '')
                         work.delete()
                         work.mkdirs()
-                        def table = buildCellTable(markers, compartmentMap())
+                        def scopeCells = clusterScopeCells
+                        def table = buildCellTable(markers, compartmentMap(), scopeCells)
                         writeCsvTable(new File(work, 'cells.csv'), table.header as List, table.rows as List)
                         if (state.thresholdsFile != null && (state.thresholdsFile as File).isFile()) {
                             new File(work, 'thresholds.csv').setText(
@@ -2301,10 +2409,22 @@ class SpatialFiguresPanel {
                         appendLog("Method: ${method}" + (method == 'phenotype' ? " (${packedRules.n} rules)" : ''))
                         def (int rc, String out) = ScimapFinder.run(
                                 [env.path, script.absolutePath, work.absolutePath], 3600,
+                                { p -> state.scimapProc = p },
                                 { line -> appendLog(line as String) })
                         appendLog("Exit code: ${rc}")
+                        state.scimapProc = null
 
                         Platform.runLater {
+                            clusterTimer.stop()
+                            btnStopCluster.setDisable(true)
+                            long secs = (long) ((System.currentTimeMillis() - (clusterState.startMs as long)) / 1000)
+                            def mmss = String.format('%d:%02d', (int) (secs / 60), (int) (secs % 60))
+                            if (clusterState.stopped)
+                                labelClusterStatus.setText("Stopped after ${mmss}.")
+                            else if (rc == 0)
+                                labelClusterStatus.setText("✓ Done in ${mmss} — figures in ${outDir.getName()} (Open output folder).")
+                            else
+                                labelClusterStatus.setText("✗ Failed (exit ${rc}) after ${mmss} — see log below.")
                             state.lastOutDir = outDir
                             btnOpenOut.setDisable(false)
                             // Preview available PNGs
@@ -2382,7 +2502,14 @@ class SpatialFiguresPanel {
                         }
                     } finally {
                         state.running.set(false)
-                        Platform.runLater { btnRunCluster.setDisable(false) }
+                        state.scimapProc = null
+                        Platform.runLater {
+                            clusterTimer.stop()
+                            btnStopCluster.setDisable(true)
+                            btnRunCluster.setDisable(false)
+                            if (labelClusterStatus.getText()?.startsWith('Running'))
+                                labelClusterStatus.setText('Stopped or errored — see log.')
+                        }
                     }
                 }
             })
@@ -2408,7 +2535,8 @@ class SpatialFiguresPanel {
                     new HBox(10, cbUseThr, cbUmap, cbInteract, cbWriteBack),
                     new Label('phenotype = your marker rules (recommended). classification = QuPath combo classes. leiden = unsupervised.'),
                     rulesPanel,
-                    new HBox(8, btnRunCluster, btnOpenOut),
+                    new HBox(8, new Label('Cells:'), comboClusterScope, btnRunCluster, btnStopCluster, btnOpenOut),
+                    labelClusterStatus,
                     logArea,
                     new Label('Previews'),
                     new ScrollPane(previewBox))
@@ -2452,12 +2580,15 @@ class SpatialFiguresPanel {
 
             def stage = new Stage()
             stage.setTitle(PANEL_TITLE)
-            stage.setScene(new Scene(root, 920, 740))
+            stage.setScene(new Scene(root, 1080, 760))
             stage.setOnHidden({
                 try {
                     viewer.getHierarchy().getSelectionModel()
                             .removePathObjectSelectionListener(selectionListener)
                 } catch (Exception ignored) {}
+                // Don't leave a scimap run orphaned in the background after the panel closes.
+                try { clusterTimer.stop() } catch (Exception ignored) {}
+                try { (state.scimapProc as Process)?.destroyForcibly() } catch (Exception ignored) {}
             })
             stage.show()
 
