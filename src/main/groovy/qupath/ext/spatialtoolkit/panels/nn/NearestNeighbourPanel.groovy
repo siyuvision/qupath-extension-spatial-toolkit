@@ -78,6 +78,16 @@ class NearestNeighbourOverlay extends AbstractOverlay {
     List<double[]> pointsB = new ArrayList<>()
     List<double[]> heatPoints = new ArrayList<>() // [x, y, distanceMicrons] for the source cells
     double heatMin = 0, heatMax = 1               // distance range for the heatmap colour scale
+    double heatAlpha = 210                        // opacity of the heatmap layer (grey base + cells)
+
+    // Cached aggregate of heatPoints into cells, rebuilt only when the zoom or the
+    // data changes so that panning at a fixed zoom reuses it. Also the bounding box
+    // of the source cells, used to grey in the analysed region.
+    private java.util.Map<Long, double[]> heatCache = null
+    private double heatCacheCell = -1
+    private Object heatCacheSource = null
+    private double heatBoxMinX = 0, heatBoxMinY = 0, heatBoxMaxX = 0, heatBoxMaxY = 0
+    private double heatCountMax = 1               // busiest cell's link count, for the colour scale
 
     java.awt.Color colorA = java.awt.Color.RED
     java.awt.Color colorB = new java.awt.Color(30, 120, 255)
@@ -194,35 +204,69 @@ class NearestNeighbourOverlay extends AbstractOverlay {
         }
     }
 
-    // Aggregate the source cells' nearest-neighbour distances into on-screen cells
-    // and colour each by its mean distance: blue = near, red = far.
+    // Colour each on-screen cell by how many nearest-neighbour links fall in it:
+    // blue = few, red = many. The distance limit already bounds what counts as a
+    // neighbour, so the interesting signal is where those neighbours are dense, not
+    // how far apart they are. The whole analysed region gets a grey base first, so
+    // a cell with no links reads as "none" rather than letting the fluorescence
+    // show through and look like a hot cell.
     private void paintHeatmap(Graphics2D g2d, double downsample, double x0, double y0, double x1, double y1) {
         double cell = heatCellPx * downsample
-        if (cell <= 0)
+        if (cell <= 0 || heatPoints.isEmpty())
             return
-        boolean finite = x0 > Double.NEGATIVE_INFINITY && x1 < Double.POSITIVE_INFINITY
-        def acc = new java.util.HashMap<Long, double[]>()   // key -> [sumDistance, count]
-        for (double[] hp : heatPoints) {
-            if (finite && (hp[0] < x0 || hp[0] > x1 || hp[1] < y0 || hp[1] > y1)) continue
-            long gx = (long) Math.floor(hp[0] / cell)
-            long gy = (long) Math.floor(hp[1] / cell)
-            long key = (gx << 32) | (gy & 0xffffffffL)
-            double[] a = acc.get(key)
-            if (a == null) { a = [0d, 0d] as double[]; acc.put(key, a) }
-            a[0] += hp[2]; a[1] += 1
+
+        // Rebuild the aggregate only when the zoom (cell size) or the data changes.
+        // Panning at a fixed zoom reuses it, so dragging no longer re-bins 100k+
+        // points every frame.
+        if (heatCache == null || heatCacheCell != cell || !heatPoints.is(heatCacheSource)) {
+            def acc = new java.util.HashMap<Long, double[]>()   // key -> [sumDistance, count]
+            double mnx = Double.MAX_VALUE, mny = Double.MAX_VALUE
+            double mxx = -Double.MAX_VALUE, mxy = -Double.MAX_VALUE
+            for (double[] hp : heatPoints) {
+                long gx = (long) Math.floor(hp[0] / cell)
+                long gy = (long) Math.floor(hp[1] / cell)
+                long key = (gx << 32) | (gy & 0xffffffffL)
+                double[] a = acc.get(key)
+                if (a == null) { a = [0d, 0d] as double[]; acc.put(key, a) }
+                a[0] += hp[2]; a[1] += 1
+                if (hp[0] < mnx) mnx = hp[0]
+                if (hp[0] > mxx) mxx = hp[0]
+                if (hp[1] < mny) mny = hp[1]
+                if (hp[1] > mxy) mxy = hp[1]
+            }
+            double mc = 1
+            for (double[] a : acc.values()) if (a[1] > mc) mc = a[1]
+            heatCache = acc; heatCacheCell = cell; heatCacheSource = heatPoints
+            heatBoxMinX = mnx; heatBoxMinY = mny; heatBoxMaxX = mxx; heatBoxMaxY = mxy
+            heatCountMax = mc
         }
-        double range = Math.max(heatMax - heatMin, 1e-9)
-        int size = (int) Math.ceil(cell)
+
+        int alpha = (int) Math.max(0, Math.min(255, heatAlpha))
         g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF)
-        acc.each { Long key, double[] a ->
-            double avg = a[0] / a[1]
-            double t = (avg - heatMin) / range
-            t = t < 0 ? 0d : (t > 1 ? 1d : t)
+
+        // Grey base over the analysed region ∩ view.
+        double bx0 = Math.max(x0, heatBoxMinX), by0 = Math.max(y0, heatBoxMinY)
+        double bx1 = Math.min(x1, heatBoxMaxX + cell), by1 = Math.min(y1, heatBoxMaxY + cell)
+        if (bx1 > bx0 && by1 > by0) {
+            g2d.setColor(new java.awt.Color(80, 80, 80, alpha))
+            g2d.fillRect((int) Math.floor(bx0), (int) Math.floor(by0),
+                    (int) Math.ceil(bx1 - bx0), (int) Math.ceil(by1 - by0))
+        }
+
+        int size = (int) Math.ceil(cell)
+        boolean finite = x0 > Double.NEGATIVE_INFINITY && x1 < Double.POSITIVE_INFINITY
+        heatCache.each { Long key, double[] a ->
             long gx = ((long) key) >> 32
             long gy = ((long) key) & 0xffffffffL
+            double cx = gx * cell, cy = gy * cell
+            if (finite && (cx + cell < x0 || cx > x1 || cy + cell < y0 || cy > y1)) return
+            // Link count -> colour. sqrt spreads the low end so sparse cells are
+            // still visible instead of a few busy cells owning the whole scale.
+            double t = Math.sqrt(a[1] / heatCountMax)
+            t = t < 0 ? 0d : (t > 1 ? 1d : t)
             java.awt.Color c = java.awt.Color.getHSBColor((float) ((1.0 - t) * 0.66), 0.85f, 0.9f)
-            g2d.setColor(new java.awt.Color(c.getRed(), c.getGreen(), c.getBlue(), 190))
-            g2d.fillRect((int) Math.floor(gx * cell), (int) Math.floor(gy * cell), size, size)
+            g2d.setColor(new java.awt.Color(c.getRed(), c.getGreen(), c.getBlue(), alpha))
+            g2d.fillRect((int) Math.floor(cx), (int) Math.floor(cy), size, size)
         }
     }
 }
