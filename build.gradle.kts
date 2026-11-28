@@ -7,7 +7,7 @@ plugins {
 qupathExtension {
     name = "qupath-extension-spatial-toolkit"
     group = "qupath.ext.spatialtoolkit"
-    version = "0.1.0"
+    version = "0.1.3"
     description = "多重荧光空间分析工具集：分割、表型判定、空间分析与作图"
     automaticModule = "qupath.ext.spatialtoolkit"
 }
