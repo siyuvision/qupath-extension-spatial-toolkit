@@ -14,7 +14,9 @@
 
 构建并完成验证后运行 `python tools/package_release.py`。产物保存在 `releases/<版本>/`，已有目录不允许覆盖。只打包明确列出的 JAR、使用说明、更新记录、验证记录、构建信息与校验值，不递归打包工作目录。build-info.json 记录 Git 基准、工作区状态、源码 SHA256 与 JAR SHA256。学生在 About Spatial Toolkit 查看版号。
 
-当前 0.1.3 对应带未提交修改的快照，不是干净 Git tag。未来每次发布宜先审阅并提交相关改动，再建立对应版本 tag；不要把旧版同名产物当作可追溯发布。
+从 0.1.3 起每个发布版本都有对应的 Git tag（`v0.1.3`、`v0.1.4` …）：先提交相关改动，再打包和打 tag；不要把旧版同名产物当作可追溯发布。
+
+构建需要 JDK 17 以上。默认 Java 是 8 时，先设 `JAVA_HOME`（本机为 `C:\Program Files\Java\jdk-25`）。
 
 ## 安装
 

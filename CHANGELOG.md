@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.1.4
+
+- 修复 Phenotype caller 与 Spatial figures 按通道找测量列时用"包含"匹配的问题。通道名互为前缀时（如 `Channel 1` … `Channel 11`），`Channel 1` 会读到 `Cell: Channel 10: Mean`，阈值、阳性计数、分类和导出都按 Channel 10 计算。现在通道名必须是测量名中以 `: ` 分隔的完整一段；Spatial figures 仍允许 `CD8` 这类简称匹配 `CD8 (Opal 540)`。
+- Opal 命名的通道（如 `CD8 (Opal 540)`、`CD68 (Opal 620)`）此前不受影响。用 Channel N 这类通道名做过表型的图像，建议升级后重新检查各 marker 的测量列并重新 Apply。
+
 ## 0.1.3
 
 - 修复最近邻 Save result layer 在真实 QuPathViewerPlus 上报 `No such property: zPosition` 的问题。保存 Z/T 层面改为显式调用 `getZPosition()` / `getTPosition()`，避免 Groovy 对首字母缩写属性的解析差异。

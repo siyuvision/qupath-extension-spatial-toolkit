@@ -1,3 +1,22 @@
+# 0.1.4 验证记录
+
+修复 Phenotype caller 与 Spatial figures 用子串匹配通道测量列的问题：`Channel 1` 读到 `Cell: Channel 10: Mean`。
+
+环境：Windows、QuPath 0.7.0、JDK 25。测试图像为课程项目中的 1.tif（7,073 个细胞，11 个通道名为 Channel 1 … Channel 11，每个通道有 Nucleus / Cytoplasm / Membrane / Cell 四个区室）。候选 JAR 以独立 classloader 加载，未替换已安装的 0.1.3，未保存图像。
+
+| 检查 | 0.1.3 | 0.1.4 实测 |
+|---|---|---|
+| Phenotype caller 表格，Channel 1 的测量列 | `Cell: Channel 10: Mean` | `Cell: Channel 1: Mean`；11 行全部与通道一一对应 |
+| 11 个通道 × 4 个区室的测量列 | Channel 1 读到 Channel 10 | 44 / 44 为 `<区室>: <通道>: Mean` |
+| Spatial figures `Meas.measurementFor`（JAR 内的类） | 同样子串匹配 | Channel 1 / Channel 10 各自正确；`CD8` 简称匹配 `CD8 (Opal 540)`；`CD6` 不再匹配 `CD68` |
+| Opal 命名、旧式 `CD8 (Opal 540): Nucleus: Mean`、无区室 `PD1 (Opal 650): Mean` | 正常 | 正常 |
+| 测试前后图像 | — | detection 7,073 → 7,073；annotation 0 → 0；未产生分类 |
+| 构建 / 脚本同步 | — | shadowJar 成功，Implementation-Version 0.1.4；5 / 5 面板同步一致 |
+
+限制：只在运行中的 QuPath 内以独立 classloader 加载候选 JAR，未重启 QuPath 安装后复测；未重跑 0.1.3 的图层与 Scope 回归脚本（本次未改动相关代码）。
+
+---
+
 # 0.1.3 验证记录
 
 修复 0.1.2 最近邻保存图层时读取 viewer.zPosition / viewer.tPosition 的错误。实际 QuPath API 为 getZPosition() / getTPosition()；此前 Expando 测试对象人为定义小写属性，掩盖了这个不兼容。
