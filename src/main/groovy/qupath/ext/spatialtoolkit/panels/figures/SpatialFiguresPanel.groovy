@@ -798,6 +798,7 @@ class SpatialFiguresPanel {
     private static final CLUSTER_MEAS = 'SpatialFigures: cluster'
     private static final UMAP_MEAS_X = 'SpatialFigures: UMAP 1'
     private static final UMAP_MEAS_Y = 'SpatialFigures: UMAP 2'
+    private static final CLUSTER_LEGEND_KEY = 'spatialtoolkit.cluster.legend.v1'
 
     static void show(QuPathGUI gui, Closure present = null) {
         // ---------------------------------------------------------------------------
@@ -2571,6 +2572,13 @@ class SpatialFiguresPanel {
                                             }
                                             legend.setText(sb.toString(), 'UTF-8')
                                         } catch (Exception ignored) {}
+                                        // Same record format as the Phenotype Caller's image settings
+                                        def legendProp = new StringBuilder()
+                                        for (String lab : uniq) {
+                                            if (legendProp.length() > 0) legendProp.append('\u001E')
+                                            legendProp.append(String.valueOf(ordinal.get(lab) as int)).append('\u001F').append(lab)
+                                        }
+                                        imageData.setProperty(CLUSTER_LEGEND_KEY, legendProp.toString())
                                         appendLog("Wrote '${CLUSTER_MEAS}' on ${n} cells (ordinal 1..${uniq.size()}).")
                                         if (nUmap > 0)
                                             appendLog("Wrote UMAP ('${UMAP_MEAS_X}', '${UMAP_MEAS_Y}') on ${nUmap} cells — open Phenotyping → Phenotype viewer → Plot: UMAP.")

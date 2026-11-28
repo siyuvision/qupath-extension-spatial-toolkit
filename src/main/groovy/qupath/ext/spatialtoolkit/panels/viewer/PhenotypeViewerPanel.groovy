@@ -284,6 +284,21 @@ class AxisMath {
         return out
     }
 
+    /** Log ticks ordered 0, decades, then 5, 2, 3 multiples; linear ticks unchanged. */
+    static List<Double> byImportance(List<Double> ticks, boolean log) {
+        if (!log) return ticks
+        def rank = { double t ->
+            double raw = Math.abs(inv(t, true))
+            if (raw < 1e-12) return 0
+            double m = raw / Math.pow(10, Math.floor(Math.log10(raw)))
+            if (Math.abs(m - 1) < 1e-6) return 1
+            if (Math.abs(m - 5) < 1e-6) return 2
+            if (Math.abs(m - 2) < 1e-6) return 3
+            return 4
+        }
+        return ticks.sort(false) { a, b -> rank(a) <=> rank(b) ?: Math.abs(a) <=> Math.abs(b) }
+    }
+
     static String fmt(double v) {
         double a = Math.abs(v)
         if (a == 0) return '0'
@@ -421,6 +436,7 @@ class PhenotypeViewerPanel {
     private static final UMAP_X = 'SpatialFigures: UMAP 1'
     private static final UMAP_Y = 'SpatialFigures: UMAP 2'
     private static final CLUSTER_MEAS = 'SpatialFigures: cluster'
+    private static final CLUSTER_LEGEND_KEY = 'spatialtoolkit.cluster.legend.v1'
     private static final CURRENT_GATE = 'Current drawing'
     private static final MODE_MARKERS = 'Markers'
     private static final MODE_UMAP = 'UMAP'
@@ -505,6 +521,16 @@ class PhenotypeViewerPanel {
             return
         }
         boolean defaultLog = phenoSettings['logScale'] != null ? Boolean.parseBoolean(phenoSettings['logScale']) : true
+
+        // The measurement holds an ordinal (1..n); Spatial Figures stores which label
+        // each ordinal stands for. Show that label, so "cluster 3" here is cluster 3
+        // in its heatmap and cluster_summary.csv.
+        def clusterLabels = ImageSettings.load(imageData, CLUSTER_LEGEND_KEY)
+        def clusterName = { int k ->
+            def lab = clusterLabels[String.valueOf(k)]
+            if (lab == null) return "cluster #${k}".toString()
+            return lab ==~ /\d+/ ? "cluster ${lab}".toString() : lab
+        }
 
         def state = [
                 scopeAnns  : [],
@@ -938,7 +964,7 @@ class PhenotypeViewerPanel {
                     String key
                     if (mode == 'Cluster') {
                         double k = c.getMeasurementList().getOrDefault(CLUSTER_MEAS, Double.NaN)
-                        key = Double.isNaN(k) ? 'no cluster' : "cluster ${(int) k}".toString()
+                        key = Double.isNaN(k) ? 'no cluster' : clusterName((int) k)
                     } else if (mode == 'None') {
                         key = null
                     } else {
@@ -1048,17 +1074,27 @@ class PhenotypeViewerPanel {
                 gc.strokeRect(padL + 0.5, padT + 0.5, pw, ph)
                 gc.setFill(Color.rgb(60, 60, 60))
                 boolean log = p.axes.log as boolean
-                for (double t : AxisMath.ticks(v[0], v[1], log)) {
+                // A log axis packs ticks such as 0, 0.01 and 0.02 into a few pixels.
+                // Place the important ones first (0, then 1, 10, ..., then 5, 2, 3) and
+                // drop any tick whose label would touch one already placed.
+                def xSpans = []
+                for (double t : AxisMath.byImportance(AxisMath.ticks(v[0], v[1], log), log)) {
                     double sx = toSX(t)
-                    gc.strokeLine(sx, padT + ph, sx, padT + ph + 4)
                     def s = AxisMath.fmt(AxisMath.inv(t, log))
-                    gc.fillText(s, sx - s.length() * 3, padT + ph + 16)
+                    double half = s.length() * 3
+                    if (xSpans.any { double[] r -> sx - half < r[1] + 8 && sx + half > r[0] - 8 }) continue
+                    gc.strokeLine(sx, padT + ph, sx, padT + ph + 4)
+                    gc.fillText(s, sx - half, padT + ph + 16)
+                    xSpans.add([sx - half, sx + half] as double[])
                 }
-                for (double t : AxisMath.ticks(v[2], v[3], log)) {
+                def ys = []
+                for (double t : AxisMath.byImportance(AxisMath.ticks(v[2], v[3], log), log)) {
                     double sy = toSY(t)
+                    if (ys.any { double y -> Math.abs(y - sy) < 16 }) continue
                     gc.strokeLine(padL - 4, sy, padL, sy)
                     def s = AxisMath.fmt(AxisMath.inv(t, log))
                     gc.fillText(s, padL - 8 - s.length() * 6, sy + 4)
+                    ys.add(sy)
                 }
                 def xl = p.axes.xLabel as String
                 gc.fillText(xl, padL + pw / 2d - xl.length() * 3, padT + ph + 36)
