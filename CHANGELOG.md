@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.2.1
+
+- 修复 InstanSeg 在未选中标注（整张图）时不删除旧细胞的问题：重跑一次后每个细胞出现两份。现在新细胞分割成功后替换旧细胞（旧细胞的分类和测量值随之删除）；分割失败或一个都没检出时旧细胞保留。日志会写明替换了多少个。
+- Phenotype viewer 按 Cluster 上色时，图例名称与 scimap 的热图和 `cluster_summary.csv` 一致（leiden 为 `cluster 0` 起），不再显示从 1 开始的写回序号。需要在 Spatial figures → Cluster 重跑一次写回，旧结果显示为 `cluster #序号`。
+- Phenotype viewer 对数坐标轴在 0 附近的刻度标签不再挤在一起。
+
 ## 0.2.0
 
 - 新增 Phenotype viewer（Workflow `2. Phenotyping` 第二项，菜单 `2b. Phenotype viewer`）：两个 marker 或 UMAP 的散点图，带 Phenotype caller 的阈值线和四象限百分比；套索 / 矩形圈门，门内细胞在原图上勾出；缩放、平移。

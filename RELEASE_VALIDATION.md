@@ -1,3 +1,22 @@
+# 0.2.1 验证记录
+
+修复 InstanSeg 整图重跑时细胞重复、Phenotype viewer 的 cluster 编号差 1、对数轴刻度重叠。
+
+环境：Windows、QuPath 0.7.0、JDK 25、GPU。测试图像为课程项目第一张图 LuCa-7color_[13860,52919]_1x1（1868 × 1400 px，0.498 µm/px，7,091 个细胞，已有 8 个标注、3 个门）。候选 JAR 以独立 classloader 加载，在 Workflow 窗口中操作。
+
+| 检查 | 0.2.0 | 0.2.1 实测 |
+|---|---|---|
+| 未选中标注时 InstanSeg 重跑 | 7,091 → 14,182（旧细胞保留，重复） | 7,091 → 7,091，质心唯一 7,091；8 个标注保留；日志"已替换原有的 7091 个细胞" |
+| Cluster 图例 | `cluster 1`…`cluster 8`（写回序号，与 `cluster_summary.csv` 差 1） | `cluster 0 (1651)`…`cluster 7 (332)`，与 `cluster_summary.csv` 逐项一致；图像属性记录序号 1–8 → 0–7 |
+| 对数轴刻度 | 0、0.01、0.02 等标签重叠 | X 轴显示 0、1.00、10.0，无重叠 |
+| 构建 / 同步 | — | shadowJar 成功，Implementation-Version 0.2.1；6 / 6 面板同步一致；lint 5 / 5 通过 |
+
+InstanSeg 测试后未保存，切换图像后重新打开，恢复为测试前保存的 7,091 个已分类细胞（CD8PD1 门 109 个）。
+
+限制：选中标注时 InstanSeg 的替换行为未改动、未重测；未重启 QuPath 安装后复测。
+
+---
+
 # 0.2.0 验证记录
 
 新增 Phenotype viewer；Spatial figures 写回 UMAP；scimap 改用 UTF-8 输出。
