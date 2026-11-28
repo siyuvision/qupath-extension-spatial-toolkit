@@ -869,7 +869,7 @@ class SpatialFiguresPanel {
         def state = [
                 pairs          : [],       // NN distance rows for export
                 propRows       : [],       // proportion rows
-                scopeAnns      : [],       // selected annotations driving Distance / Proportion
+                scopeAnns      : [],       // selected annotations driving Data export / Distance / Proportion
                 lastOutDir     : null,
                 running        : new AtomicBoolean(false),
                 thresholdsFile : null,
@@ -1222,7 +1222,7 @@ class SpatialFiguresPanel {
             labelStatus.setWrapText(true)
             labelStatus.setStyle('-fx-text-fill: #444;')
 
-            // Region scope shared by Distance + Proportion. Live updates use the same
+            // Region scope shared by Data export + Distance + Proportion. Live updates use the same
             // PathObjectSelectionListener pattern as the Infiltration Analyzer.
             def labelScope = new Label('Scope: whole image')
             labelScope.setWrapText(true)
@@ -1232,6 +1232,7 @@ class SpatialFiguresPanel {
             def btnRefreshScope = new Button('Refresh from selection')
 
             // Placeholders filled after the chart closures exist
+            def refreshDataStatusRef = [run: {}]
             def recomputeDistanceRef = [run: {}]
             def recomputeProportionRef = [run: {}]
 
@@ -1256,6 +1257,9 @@ class SpatialFiguresPanel {
                 // user is only looking at Proportion.
                 state.distStale = true
                 state.propStale = true
+                // Data export uses the same scope. Keep its displayed row count in sync
+                // immediately so the number shown before export is the number written.
+                refreshDataStatusRef.run.call()
                 if (state.activeTab == 'Distance') recomputeDistanceRef.run.call()
                 else if (state.activeTab == 'Proportion') recomputeProportionRef.run.call()
             }
@@ -1321,6 +1325,8 @@ class SpatialFiguresPanel {
 
             def labelDataStatus = new Label()
             labelDataStatus.setWrapText(true)
+            def labelDetectionScope = new Label()
+            labelDetectionScope.setWrapText(true)
 
             def selectedMarkers = {
                 dataMarkers.findAll { markerChecks[it].isSelected() }
@@ -1332,6 +1338,12 @@ class SpatialFiguresPanel {
             }
 
             def refreshDataStatus = {
+                def scopedCells = cellsInScope()
+                def anns = state.scopeAnns as List
+                labelDetectionScope.setText((anns == null || anns.isEmpty())
+                        ? "${detections.size()} detections · pixel size ${String.format('%.4f', pxUm)} µm"
+                        : "${scopedCells.size()} scoped detections · ${detections.size()} whole-image detections · " +
+                                "pixel size ${String.format('%.4f', pxUm)} µm")
                 def markers = selectedMarkers()
                 if (markers.isEmpty()) {
                     labelDataStatus.setText('Select at least one marker.')
@@ -1339,20 +1351,30 @@ class SpatialFiguresPanel {
                 }
                 // Just the counts — no per-cell table, so opening the tab and ticking
                 // markers stays instant even on whole-slide images.
-                labelDataStatus.setText(dataStatusText(markers, compartmentMap(), detections.size()))
+                labelDataStatus.setText(dataStatusText(markers, compartmentMap(), scopedCells.size()))
             }
+            refreshDataStatusRef.run = refreshDataStatus
             markerChecks.values().each { it.selectedProperty().addListener({ o, ov, nv -> refreshDataStatus() }) }
             compartmentCombos.values().each { it.valueProperty().addListener({ o, ov, nv -> refreshDataStatus() }) }
             refreshDataStatus()
 
             def btnExportTable = new Button('Export cell table CSV')
+            btnExportTable.setTooltip(new Tooltip('Export only cells in the current Scope shown above; whole image when Scope is empty.'))
             btnExportTable.setOnAction({ e ->
                 def markers = selectedMarkers()
                 if (markers.isEmpty()) {
                     Dialogs.showErrorMessage(PANEL_TITLE, 'Select at least one marker.')
                     return
                 }
-                def table = buildCellTable(markers, compartmentMap(), detections)
+                // Snapshot the current scope at the moment Export is clicked. Follow
+                // selection updates state.scopeAnns; with Follow off, Refresh from
+                // selection sets the same state explicitly. An empty scope means whole image.
+                def exportCells = cellsInScope()
+                if (exportCells.isEmpty()) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'The current Scope contains no cells.')
+                    return
+                }
+                def table = buildCellTable(markers, compartmentMap(), exportCells)
                 def chooser = new FileChooser()
                 chooser.setTitle('Save cell table')
                 chooser.setInitialFileName("${imageName}_cell_table.csv")
@@ -1360,7 +1382,9 @@ class SpatialFiguresPanel {
                 def file = chooser.showSaveDialog(qupath.getStage())
                 if (file == null) return
                 writeCsvTable(file, table.header as List, table.rows as List)
-                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${table.rows.size()} rows to ${file.getName()}")
+                def scopeName = (state.scopeAnns as List)?.isEmpty() ? 'whole image' : 'current annotation scope'
+                Dialogs.showInfoNotification(PANEL_TITLE,
+                        "Saved ${table.rows.size()} rows from ${scopeName} to ${file.getName()}")
             })
 
             def btnLoadThr = new Button('Load thresholds CSV…')
@@ -1426,7 +1450,7 @@ class SpatialFiguresPanel {
                 labelThr.setText('No thresholds yet — run Phenotype Caller → Apply (auto-saves), or Load CSV…')
 
             def dataBox = new VBox(10,
-                    new Label("${detections.size()} detections · pixel size ${String.format('%.4f', pxUm)} µm"),
+                    labelDetectionScope,
                     new Label(intensityMeasurements.isEmpty()
                             ? 'No intensity measurements found — export will still include XY and classification.'
                             : "Intensity measurements detected. Default compartment: ${defaultCompartment}."),
@@ -2571,7 +2595,7 @@ class SpatialFiguresPanel {
             onTabShown(tabs.getSelectionModel().getSelectedItem()?.getText())
 
             labelStatus.setText(
-                    'Follow selection (above) links Distance / Proportion to annotations clicked in QuPath. ' +
+                    'Follow selection (above) links Data export / Distance / Proportion to annotations clicked in QuPath. ' +
                             'Data / Distance / Proportion need no Python; Cluster needs scimap.')
 
             def root = new VBox(8, scopeBar, new Separator(), tabs, labelStatus)
