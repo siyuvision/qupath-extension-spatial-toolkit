@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.2.2
+
+- Cluster 页支持便携 Python 运行环境 `spatial-toolkit-python-win64-*.zip`：解压到 QuPath 用户文件夹（与 `extensions` 并列）后，打开 Cluster 页自动选中，不用装 Python、不用联网。没有便携环境时，自动选用上次用过的环境。
+- 便携环境由 `tools/build_python_runtime.py` 构建：免安装 CPython 3.10.20，依赖按 `tools/python-runtime/requirements.txt` 锁定（scimap 2.3.6、scanpy 1.11.5、numba 0.58.1）。
+
 ## 0.2.1
 
 - 修复 InstanSeg 在未选中标注（整张图）时不删除旧细胞的问题：重跑一次后每个细胞出现两份。现在新细胞分割成功后替换旧细胞（旧细胞的分类和测量值随之删除）；分割失败或一个都没检出时旧细胞保留。日志会写明替换了多少个。

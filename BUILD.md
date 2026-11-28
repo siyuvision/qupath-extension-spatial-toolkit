@@ -18,6 +18,14 @@
 
 构建需要 JDK 17 以上。默认 Java 是 8 时，先设 `JAVA_HOME`（本机为 `C:\Program Files\Java\jdk-25`）。
 
+## 学员用的便携 Python（Cluster 页）
+
+```bash
+python tools/build_python_runtime.py --base "%APPDATA%\uv\python\cpython-3.10.20-windows-x86_64-none"
+```
+
+`--base` 是一个可搬移的 CPython 3.10（python-build-standalone，uv 管理的那份即可）。依赖按 `tools/python-runtime/requirements.txt` 精确安装（`--no-deps`，不重新解析），清单从验证过的环境 `uv pip freeze` 得到；升级 scimap 等依赖时改这个清单并重测。产物在 `releases/python-runtime/`：`spatial-toolkit-python/` 和 `spatial-toolkit-python-win64-<日期>.zip`（附 `.sha256`）。Spatial figures 在 `<QuPath 用户文件夹>/spatial-toolkit-python/python.exe` 找它。
+
 ## 安装
 
 一键安装（等你关掉 QuPath → 把其他版本移到 `extension-backups\` → 运行 install.py → 核对 → 重启 QuPath）：

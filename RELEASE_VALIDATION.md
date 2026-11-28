@@ -1,3 +1,22 @@
+# 0.2.2 验证记录
+
+Cluster 页支持便携 Python 运行环境。
+
+环境：Windows、QuPath 0.7.0、JDK 25。便携包 `spatial-toolkit-python-win64-2026-11-28.zip`（268 MB）由 `tools/build_python_runtime.py` 从 CPython 3.10.20（python-build-standalone）和锁定清单构建；包内自检：Python 3.10.20、scimap 2.3.6、scanpy 1.11.5、numba 0.58.1。
+
+| 检查 | 实测 |
+|---|---|
+| 解压到带中文和空格的路径（`…\学员 测试\`）后直接运行 `scimap_run.py`，600 个合成细胞 | 无警告；热图、空间表型图、UMAP 均生成；UMAP 坐标与验证过的 venv 逐位相同 |
+| 解压到 `C:\Users\<用户>\QuPath\v0.7\spatial-toolkit-python\`，打开 Cluster 页 | 不点按钮，数秒后自动选中 `spatial-toolkit-python — Python 3.10.20, scimap 2.3.6` |
+| 用便携环境在 LuCa 1x1（7,091 个细胞）上跑 leiden + UMAP + 交互矩阵 | 完成并写回 7,091 个细胞；`cluster_labels.csv`、`cluster_summary.csv` 与 venv 运行结果逐字节相同；首次运行约 2.5 分钟（venv 约 1 分钟，差在 numba 首次编译） |
+| 构建 / 同步 | shadowJar 成功，Implementation-Version 0.2.2；6 / 6 面板同步一致；lint 5 / 5 通过 |
+
+构建中发现：`combat` 只有源码包，其 setup.py 按系统编码（GBK）读 README 失败；构建脚本以 `PYTHONUTF8=1` 安装。
+
+限制：只在本机（已装其他 Python）上验证，未在全新 Windows 上测试；未重启 QuPath 安装后复测。
+
+---
+
 # 0.2.1 验证记录
 
 修复 InstanSeg 整图重跑时细胞重复、Phenotype viewer 的 cluster 编号差 1、对数轴刻度重叠。
