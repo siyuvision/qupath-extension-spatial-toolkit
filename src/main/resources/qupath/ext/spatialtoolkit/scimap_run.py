@@ -407,6 +407,7 @@ def main(work_dir: str) -> int:
             except Exception as e3:
                 log(f"ERROR|fallback spatial failed: {e3}")
 
+    umap_coords = None  # per-cell UMAP, in adata.obs order, for cluster_labels.csv
     if do_umap:
         try:
             log("INFO|UMAP via scimap (no PCA — ~6 markers is already low-D)")
@@ -420,6 +421,7 @@ def main(work_dir: str) -> int:
                     break
             if coords is None:
                 raise KeyError("UMAP coordinates missing after sm.tl.umap")
+            umap_coords = coords
             import seaborn as sns
 
             phenotypes = adata.obs[label_key].astype(str)
@@ -464,6 +466,7 @@ def main(work_dir: str) -> int:
 
                 sc.pp.neighbors(adata, n_neighbors=15, use_rep="X")
                 sc.tl.umap(adata)
+                umap_coords = np.asarray(adata.obsm["X_umap"])
                 fig, ax = plt.subplots(figsize=(5, 4))
                 sc.pl.umap(
                     adata,
@@ -499,15 +502,21 @@ def main(work_dir: str) -> int:
             log(f"WARN|interaction skipped: {e}")
             traceback.print_exc()
 
-    # Labels for QuPath write-back (no quoting surprises for UUIDs)
+    # Labels for QuPath write-back (no quoting surprises for UUIDs). UMAP
+    # columns are empty when UMAP was not run, so the viewer can tell.
+    if umap_coords is not None and len(umap_coords) != adata.n_obs:
+        log(f"WARN|UMAP has {len(umap_coords)} rows for {adata.n_obs} cells; not written")
+        umap_coords = None
     with open(labels_path, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["cell_id", "cluster"])
-        for cid, lab in zip(
-            adata.obs["cell_id"].astype(str).values,
-            adata.obs[label_key].astype(str).values,
-        ):
-            w.writerow([cid, lab])
+        w.writerow(["cell_id", "cluster", "umap_x", "umap_y"])
+        ids = adata.obs["cell_id"].astype(str).values
+        labs = adata.obs[label_key].astype(str).values
+        for i, (cid, lab) in enumerate(zip(ids, labs)):
+            if umap_coords is None:
+                w.writerow([cid, lab, "", ""])
+            else:
+                w.writerow([cid, lab, f"{umap_coords[i, 0]:.6g}", f"{umap_coords[i, 1]:.6g}"])
 
     # Mean marker intensity per cluster — this is how you assign biological names
     # (e.g. high CK → tumour, high CD8 → T cell). Leiden IDs themselves are arbitrary.

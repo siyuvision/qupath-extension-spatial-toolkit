@@ -527,6 +527,9 @@ class ScimapFinder {
             // scimap pulls numba; on some Windows + Intel SVML builds that crashes
             // with "LLVM ERROR: Symbol not found: __svml_sqrtf8" unless this is set.
             pb.environment().put('NUMBA_DISABLE_INTEL_SVML', '1')
+            // Python otherwise prints in the console code page (GBK on Chinese
+            // Windows) and fails on "µ" in its own log lines.
+            pb.environment().put('PYTHONIOENCODING', 'utf-8')
             def proc = pb.start()
             // Hand the process out so the panel can Stop it or kill it on close.
             if (onProc != null) { try { onProc.call(proc) } catch (Exception ignored) {} }
@@ -793,6 +796,8 @@ class SpatialFiguresPanel {
     private static final CELL_COMPARTMENTS = ['Nucleus', 'Cytoplasm', 'Membrane', 'Cell']
     private static final WHOLE_OBJECT = 'Whole object'
     private static final CLUSTER_MEAS = 'SpatialFigures: cluster'
+    private static final UMAP_MEAS_X = 'SpatialFigures: UMAP 1'
+    private static final UMAP_MEAS_Y = 'SpatialFigures: UMAP 2'
 
     static void show(QuPathGUI gui, Closure present = null) {
         // ---------------------------------------------------------------------------
@@ -912,6 +917,37 @@ class SpatialFiguresPanel {
         // ---------------------------------------------------------------------------
 
         def escCsv = { String s -> '"' + (s ?: '').replace('"', '""') + '"' }
+
+        /** One CSV line into fields; handles quoted fields and doubled quotes. */
+        def splitCsvLine = { String line ->
+            def out = []
+            def sb = new StringBuilder()
+            boolean quoted = false
+            for (int i = 0; i < line.length(); i++) {
+                char ch = line.charAt(i)
+                if (quoted) {
+                    if (ch == '"' as char) {
+                        if (i + 1 < line.length() && line.charAt(i + 1) == '"' as char) {
+                            sb.append('"')
+                            i++
+                        } else {
+                            quoted = false
+                        }
+                    } else {
+                        sb.append(ch)
+                    }
+                } else if (ch == '"' as char) {
+                    quoted = true
+                } else if (ch == ',' as char) {
+                    out.add(sb.toString())
+                    sb.setLength(0)
+                } else {
+                    sb.append(ch)
+                }
+            }
+            out.add(sb.toString())
+            return out
+        }
 
         def classificationText = { PathObject det ->
             def pc = det.getPathClass()
@@ -2006,8 +2042,9 @@ class SpatialFiguresPanel {
             def spinLeiden = new Spinner<Double>(new SpinnerValueFactory.DoubleSpinnerValueFactory(0.05, 2.0, 0.4, 0.05))
             spinLeiden.setEditable(true)
             spinLeiden.setPrefWidth(80)
-            def cbWriteBack = new CheckBox("Write cluster to measurement '${CLUSTER_MEAS}'")
+            def cbWriteBack = new CheckBox("Write cluster and UMAP to measurements")
             cbWriteBack.setSelected(true)
+            cbWriteBack.setTooltip(new Tooltip("'${CLUSTER_MEAS}' on every cell, plus '${UMAP_MEAS_X}' / '${UMAP_MEAS_Y}' when UMAP is ticked. The Phenotype viewer plots these.".toString()))
 
             // ---- Phenotype rules -------------------------------------------------
             // One row per cell type: a name plus a tri-state checkbox per marker
@@ -2479,14 +2516,19 @@ class SpatialFiguresPanel {
                                     def labels = new File(outDir, 'cluster_labels.csv')
                                     if (labels.isFile()) {
                                         def map = new LinkedHashMap<String, String>()
+                                        def umap = new HashMap<String, double[]>()
                                         def lines = labels.readLines('UTF-8')
                                         for (int i = 1; i < lines.size(); i++) {
-                                            def line = lines[i]
-                                            def comma = line.indexOf(',')
-                                            if (comma < 0) continue
-                                            def id = line.substring(0, comma).replace('"', '').trim()
-                                            def lab = line.substring(comma + 1).replace('"', '').trim()
-                                            map.put(id, lab)
+                                            def f = splitCsvLine(lines[i])
+                                            if (f.size() < 2) continue
+                                            def id = f[0].trim()
+                                            map.put(id, f[1].trim())
+                                            if (f.size() >= 4 && f[2] && f[3]) {
+                                                try {
+                                                    umap.put(id, [Double.parseDouble(f[2]), Double.parseDouble(f[3])] as double[])
+                                                } catch (NumberFormatException ignored) {
+                                                }
+                                            }
                                         }
                                         // Never call Groovy .unique() on map.values() — that view is
                                         // unmodifiable and throws UnsupportedOperationException.
@@ -2501,6 +2543,19 @@ class SpatialFiguresPanel {
                                             if (lab == null) continue
                                             det.getMeasurementList().put(CLUSTER_MEAS, ordinal.get(lab) as double)
                                             n++
+                                        }
+                                        // UMAP from this run replaces any earlier one, so the
+                                        // Phenotype viewer never mixes two embeddings
+                                        int nUmap = 0
+                                        if (!umap.isEmpty()) {
+                                            for (PathObject det : detections) {
+                                                det.getMeasurementList().removeMeasurements(UMAP_MEAS_X, UMAP_MEAS_Y)
+                                                double[] xy = umap.get(det.getID().toString())
+                                                if (xy == null) continue
+                                                det.getMeasurementList().put(UMAP_MEAS_X, xy[0])
+                                                det.getMeasurementList().put(UMAP_MEAS_Y, xy[1])
+                                                nUmap++
+                                            }
                                         }
                                         viewer.getHierarchy().fireHierarchyChangedEvent(null)
                                         try {
@@ -2517,6 +2572,8 @@ class SpatialFiguresPanel {
                                             legend.setText(sb.toString(), 'UTF-8')
                                         } catch (Exception ignored) {}
                                         appendLog("Wrote '${CLUSTER_MEAS}' on ${n} cells (ordinal 1..${uniq.size()}).")
+                                        if (nUmap > 0)
+                                            appendLog("Wrote UMAP ('${UMAP_MEAS_X}', '${UMAP_MEAS_Y}') on ${nUmap} cells — open Phenotyping → Phenotype viewer → Plot: UMAP.")
                                         appendLog("Legend: ${uniq.collect { "${ordinal.get(it) as int}=${it}" }.join(', ')}")
                                         appendLog('Name phenotypes from heatmap.png / cluster_summary.csv — QuPath combo classes are often too fine-grained; rare ones are merged to Other when Min cells/class > 0.')
                                     }
