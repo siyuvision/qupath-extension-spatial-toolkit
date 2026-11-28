@@ -193,6 +193,44 @@ def main():
     body_text = re.sub(r'\bdef\s+qupath\s*=\s*getQuPath\(\)', 'def qupath = gui', body_text)
     body_text = re.sub(r'(?<![\w.])getQuPath\(\)', 'gui', body_text)
 
+    # Extension-only presentation hooks. Standalone script sources stay usable
+    # without the extension; regeneration must preserve workflow integration.
+    busy = {
+        'CellposeBridgePanel': 'bridgeBusy.value || btnMeasureExisting.isDisabled()',
+        'PhenotypeCallerPanel': 'false',
+        'NearestNeighbourPanel': '!btnStop.isDisabled() || btnSaveAll.isDisabled()',
+        'InfiltrationPanel': 'false',
+        'SpatialFiguresPanel': '!btnStopCluster.isDisabled()',
+    }[class_name]
+    assert body_text.count('stage.show()') == 1
+    body_text = body_text.replace('stage.show()',
+        'if (present != null) present(stage, { %s })\n    else stage.show()' % busy)
+    hook = os.path.join(os.path.dirname(__file__), 'panel_hooks', class_name + '.groovy')
+    if os.path.isfile(hook):
+        assert body_text.count('    def stage = new Stage()') == 1
+        body_text = body_text.replace('    def stage = new Stage()',
+            io.open(hook, encoding='utf-8').read().rstrip() + '\n\n    def stage = new Stage()')
+    if class_name == 'NearestNeighbourPanel':
+        body_text = body_text.replace('stage.setOnHidden({ e ->',
+            'stage.setOnHidden({ e ->\n        stopCompute()')
+        classes = [c.replace('    boolean showLinks = true',
+            '    java.awt.geom.Area fixedClip = null\n    boolean fixedClipEnabled = false\n    boolean showLinks = true')
+            .replace('        def hierarchy = imageData?.getHierarchy()',
+            '        if (fixedClipEnabled) return fixedClip\n        def hierarchy = imageData?.getHierarchy()') for c in classes]
+    if class_name == 'PhenotypeCallerPanel':
+        body_text = body_text.replace('def sc = stage.getScene()', 'def sc = chart.getScene()')
+    if class_name == 'CellposeBridgePanel':
+        body_text = body_text.replace('    def runSegmentation = { boolean previewOnly ->',
+            '    def bridgeBusy = [value: false]\n    def runSegmentation = { boolean previewOnly ->\n        if (bridgeBusy.value) return')
+        body_text = body_text.replace("        Thread.start {\n            def dir = java.nio.file.Files.createTempDirectory('qupath-cellpose').toFile()",
+            "        bridgeBusy.value = true\n        Thread.start {\n            def dir = null\n            try {\n                dir = java.nio.file.Files.createTempDirectory('qupath-cellpose').toFile()")
+        # The original try/finally still handles per-run temporary files; the
+        # outer finally covers failures creating the directory as well.
+        needle = '                dir.delete()\n            }\n        }\n    }'
+        assert needle in body_text
+        body_text = body_text.replace(needle,
+            '                dir.delete()\n            }\n            } finally {\n                Platform.runLater { bridgeBusy.value = false }\n            }\n        }\n    }', 1)
+
     # Lowercase bare assignments (state = [...]) are script bindings too, and
     # need a def once they live in a method. Only the first mention gets one,
     # and only when the name is never def'd elsewhere -- otherwise adding def to
@@ -264,7 +302,7 @@ def main():
     if const_fields:
         parts.append('\n'.join(const_fields))
         parts.append('')
-    parts.append('    static void show(QuPathGUI gui) {')
+    parts.append('    static void show(QuPathGUI gui, Closure present = null) {')
     parts.append(indented)
     parts.append('    }')
     parts.append('}')

@@ -78,7 +78,7 @@ class InstanSegPanel {
         return dir
     }
 
-    static void show(QuPathGUI gui) {
+    static void show(QuPathGUI gui, Closure present = null) {
         def viewer = gui.getViewer()
         def imageData = viewer?.getImageData()
         if (imageData == null) {
@@ -362,6 +362,7 @@ class InstanSegPanel {
         stage.setTitle(PANEL_TITLE)
         stage.initOwner(gui.getStage())
         stage.setScene(new Scene(root, 560, 640))
-        stage.show()
+        if (present != null) present(stage, { btnRun.isDisabled() })
+        else stage.show()
     }
 }

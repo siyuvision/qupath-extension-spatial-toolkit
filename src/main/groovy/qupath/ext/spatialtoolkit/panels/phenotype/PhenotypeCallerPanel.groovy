@@ -325,7 +325,7 @@ class PhenotypeCallerPanel {
     private static final CELL_COMPARTMENTS = ['Nucleus', 'Cytoplasm', 'Membrane', 'Cell']
     private static final WHOLE_OBJECT = 'Whole object (no compartments)'
 
-    static void show(QuPathGUI gui) {
+    static void show(QuPathGUI gui, Closure present = null) {
         /**
          * Outlines the cells that pass the current gate.
          *
@@ -1326,7 +1326,7 @@ class PhenotypeCallerPanel {
             stage.setScene(new Scene(scroll, 900, 940))
             // Leave the image exactly as it was found
             stage.setOnHidden({ e ->
-                def sc = stage.getScene()
+                def sc = chart.getScene()
                 if (sc != null && dragging.releaseHandler != null)
                     sc.removeEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, dragging.releaseHandler)
                 qupath.getViewerManager().getAllViewers().each { v ->
@@ -1334,7 +1334,8 @@ class PhenotypeCallerPanel {
                 }
                 restoreDisplay()
             })
-            stage.show()
+            if (present != null) present(stage, { false })
+            else stage.show()
 
             if (!rows.isEmpty())
                 table.getSelectionModel().selectFirst()

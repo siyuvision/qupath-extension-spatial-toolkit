@@ -783,7 +783,7 @@ class SpatialFiguresPanel {
     private static final WHOLE_OBJECT = 'Whole object'
     private static final CLUSTER_MEAS = 'SpatialFigures: cluster'
 
-    static void show(QuPathGUI gui) {
+    static void show(QuPathGUI gui, Closure present = null) {
         // ---------------------------------------------------------------------------
         // Entry checks
         // ---------------------------------------------------------------------------
@@ -2614,7 +2614,8 @@ class SpatialFiguresPanel {
                 try { clusterTimer.stop() } catch (Exception ignored) {}
                 try { (state.scimapProc as Process)?.destroyForcibly() } catch (Exception ignored) {}
             })
-            stage.show()
+            if (present != null) present(stage, { !btnStopCluster.isDisabled() })
+            else stage.show()
 
             // Seed scope from whatever is already selected, then draw charts
             refreshScopeFromSelection()

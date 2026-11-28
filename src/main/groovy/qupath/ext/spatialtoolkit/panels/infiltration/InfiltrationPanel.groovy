@@ -361,7 +361,7 @@ class InfiltrationPanel {
     private static final PANEL_TITLE = 'Infiltration analyzer'
     private static final BAND_PREFIX = 'Band: '
 
-    static void show(QuPathGUI gui) {
+    static void show(QuPathGUI gui, Closure present = null) {
         // ---------------------------------------------------------------------------
         // Entry point checks
         // ---------------------------------------------------------------------------
@@ -994,6 +994,15 @@ class InfiltrationPanel {
             def scroll = new ScrollPane(root)
             scroll.setFitToWidth(true)
 
+            def btnSaveLayer = new Button('Save result layer')
+            btnSaveLayer.setOnAction({ e ->
+                qupath.ext.spatialtoolkit.SavedSpatialLayers.saveInfiltration(gui, activeViewer,
+                        lastResult.value, (String) (state.tumourName ?: 'tumour'))
+            })
+            def btnLayers = new Button('Saved result layers…')
+            btnLayers.setOnAction({ e -> qupath.ext.spatialtoolkit.SavedSpatialLayers.showManager(gui) })
+            controls.getChildren().add(new HBox(8, btnSaveLayer, btnLayers))
+
             def stage = new Stage()
             stage.setTitle(PANEL_TITLE)
             stage.initOwner(qupath.getStage())
@@ -1003,7 +1012,8 @@ class InfiltrationPanel {
                         .removePathObjectSelectionListener(selectionListener)
                 activeViewer.getHierarchy().removeListener(hierarchyListener)
             })
-            stage.show()
+            if (present != null) present(stage, { false })
+            else stage.show()
 
             // Pick up an annotation that is already selected
             def sel = activeViewer.getHierarchy().getSelectionModel().getSelectedObject()

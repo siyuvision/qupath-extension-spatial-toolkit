@@ -825,7 +825,7 @@ class CellposeBridgePanel {
 
     private static final PANEL_TITLE = 'Cellpose bridge'
 
-    static void show(QuPathGUI gui) {
+    static void show(QuPathGUI gui, Closure present = null) {
         // ---------------------------------------------------------------------------
         // Entry checks
         // ---------------------------------------------------------------------------
@@ -1085,7 +1085,9 @@ class CellposeBridgePanel {
                 return (v == null || v == '(none)') ? -1 : channelNames.indexOf(v)
             }
 
+            def bridgeBusy = [value: false]
             def runSegmentation = { boolean previewOnly ->
+                if (bridgeBusy.value) return
                 def env = comboEnv.getValue()
                 if (env == null || !env.usable) {
                     Dialogs.showErrorMessage(PANEL_TITLE, 'Select a usable Python environment first.')
@@ -1126,8 +1128,11 @@ class CellposeBridgePanel {
 
                 say("\n${previewOnly ? 'Preview' : 'Full run'}: region ${request.getWidth()}x${request.getHeight()} at (${request.getX()}, ${request.getY()})")
 
+                bridgeBusy.value = true
                 Thread.start {
-                    def dir = java.nio.file.Files.createTempDirectory('qupath-cellpose').toFile()
+                    def dir = null
+                    try {
+                        dir = java.nio.file.Files.createTempDirectory('qupath-cellpose').toFile()
                     try {
                         int tileSize = spinTile.getValue()
                         int margin = Math.min(tileSize / 8 as int, 64)
@@ -1388,6 +1393,9 @@ class CellposeBridgePanel {
                         dir.listFiles()?.each { it.delete() }
                         dir.delete()
                     }
+                    } finally {
+                        Platform.runLater { bridgeBusy.value = false }
+                    }
                 }
             }
 
@@ -1535,7 +1543,8 @@ class CellposeBridgePanel {
             stage.setTitle(PANEL_TITLE)
             stage.initOwner(qupath.getStage())
             stage.setScene(new Scene(split, 900, 940))
-            stage.show()
+            if (present != null) present(stage, { bridgeBusy.value || btnMeasureExisting.isDisabled() })
+            else stage.show()
         }
     }
 }

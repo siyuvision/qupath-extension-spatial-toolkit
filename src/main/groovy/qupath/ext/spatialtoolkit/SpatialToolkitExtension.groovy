@@ -11,10 +11,11 @@ import qupath.ext.spatialtoolkit.panels.nn.NearestNeighbourPanel
 import qupath.ext.spatialtoolkit.panels.phenotype.PhenotypeCallerPanel
 import qupath.lib.common.Version
 import qupath.lib.gui.QuPathGUI
+import qupath.fx.dialogs.Dialogs
 import qupath.lib.gui.extensions.QuPathExtension
 
 /**
- * Entry point. Registers one menu command per panel.
+ * Entry point. All analysis commands select a step in the workflow window.
  *
  * The panels themselves are Groovy, carried over from the script versions
  * with their logic intact; this class only decides what appears in the menu
@@ -35,21 +36,32 @@ class SpatialToolkitExtension implements QuPathExtension {
             return
         }
         installed = true
+        SavedSpatialLayers.install(gui)
+
+        gui.installCommand("$MENU>Open workflow",
+                { -> WorkflowWindow.show(gui) } as Runnable)
 
         // Ordered as the analysis runs, so the menu itself shows the pipeline:
         // segment, then phenotype, then look at where the cells are.
         gui.installCommand("$MENU>1. Segment cells (InstanSeg, no Python)",
-                { -> InstanSegPanel.show(gui) } as Runnable)
+                { -> WorkflowWindow.show(gui, 'instanseg') } as Runnable)
         gui.installCommand("$MENU>1b. Segment cells (Cellpose, needs Python)",
-                { -> CellposeBridgePanel.show(gui) } as Runnable)
+                { -> WorkflowWindow.show(gui, 'cellpose') } as Runnable)
         gui.installCommand("$MENU>2. Phenotype caller",
-                { -> PhenotypeCallerPanel.show(gui) } as Runnable)
+                { -> WorkflowWindow.show(gui, 'phenotype') } as Runnable)
         gui.installCommand("$MENU>3. Nearest neighbour explorer",
-                { -> NearestNeighbourPanel.show(gui) } as Runnable)
-        gui.installCommand("$MENU>4. Infiltration analyzer",
-                { -> InfiltrationPanel.show(gui) } as Runnable)
-        gui.installCommand("$MENU>5. Spatial figures",
-                { -> SpatialFiguresPanel.show(gui) } as Runnable)
+                { -> WorkflowWindow.show(gui, 'nn') } as Runnable)
+        gui.installCommand("$MENU>3b. Infiltration analyzer",
+                { -> WorkflowWindow.show(gui, 'infiltration') } as Runnable)
+        gui.installCommand("$MENU>4. Spatial figures",
+                { -> WorkflowWindow.show(gui, 'figures') } as Runnable)
+        gui.installCommand("$MENU>Saved result layers",
+                { -> SavedSpatialLayers.showManager(gui) } as Runnable)
+
+        gui.installCommand("$MENU>About Spatial Toolkit",
+                { -> Dialogs.showInfoNotification('Spatial Toolkit',
+                        "Version: ${SpatialToolkitExtension.getPackage().getImplementationVersion() ?: 'development'}\n" +
+                        'Requires QuPath 0.7.0. See the release package for build details.') } as Runnable)
 
         logger.info('Spatial Toolkit installed')
     }

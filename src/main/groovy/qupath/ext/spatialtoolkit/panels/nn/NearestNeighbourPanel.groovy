@@ -98,6 +98,8 @@ class NearestNeighbourOverlay extends AbstractOverlay {
 
     double dotSize = 3.0        // on-screen radius, pixels
     double lineWidth = 1.0      // on-screen stroke width, pixels
+    java.awt.geom.Area fixedClip = null
+    boolean fixedClipEnabled = false
     boolean showLinks = true
 
     // Level-of-detail thresholds, in downsample (image px per screen px). Zooming
@@ -287,6 +289,7 @@ class NearestNeighbourOverlay extends AbstractOverlay {
     // Null when the image has no annotations, so the caller falls back to the box.
     // The Area is cached and rebuilt only when the set of annotation ROIs changes.
     private java.awt.geom.Area annotationClip(ImageData<BufferedImage> imageData) {
+        if (fixedClipEnabled) return fixedClip
         def hierarchy = imageData?.getHierarchy()
         if (hierarchy == null)
             return null
@@ -689,7 +692,7 @@ class NearestNeighbourPanel {
     private static final REGION_VIEW = 'Current view'
     private static final REGION_ANNOTATION = 'Selected annotation'
 
-    static void show(QuPathGUI gui) {
+    static void show(QuPathGUI gui, Closure present = null) {
         // ---------------------------------------------------------------------------
         // Entry point checks
         // ---------------------------------------------------------------------------
@@ -1538,18 +1541,42 @@ class NearestNeighbourPanel {
                     labelStatus
             )
 
+            // A saved result is a single independently managed layer, not N annotations.
+            def cbLivePreview = new CheckBox('Show live preview')
+            cbLivePreview.setSelected(true)
+            cbLivePreview.selectedProperty().addListener({ o, a, b ->
+                overlay.setOpacity(b ? 1d : 0d)
+                activeViewer.repaintEntireImage()
+            })
+            def btnSaveLayer = new Button('Save result layer')
+            btnSaveLayer.disableProperty().bind(btnCompute.disableProperty())
+            btnSaveLayer.setOnAction({ e ->
+                if (state.snap == null || !state.snap.imageData.is(activeViewer.getImageData())) {
+                    Dialogs.showErrorMessage(PANEL_TITLE, 'Compute a result for this image first.')
+                    return
+                }
+                qupath.ext.spatialtoolkit.SavedSpatialLayers.saveNearest(gui, activeViewer, overlay,
+                        (String) state.exprSource, (String) state.exprTarget)
+                if (!overlay.pointsA.isEmpty() || !overlay.pointsB.isEmpty()) cbLivePreview.setSelected(false)
+            })
+            def btnLayers = new Button('Saved result layers…')
+            btnLayers.setOnAction({ e -> qupath.ext.spatialtoolkit.SavedSpatialLayers.showManager(gui) })
+            root.getChildren().add(new HBox(8, btnSaveLayer, cbLivePreview, btnLayers))
+
             def stage = new Stage()
             stage.setTitle(PANEL_TITLE)
             stage.initOwner(qupath.getStage())
             stage.setScene(new Scene(root, 680, 680))
             stage.setOnHidden({ e ->
+                stopCompute()
                 for (def v : qupath.getViewerManager().getAllViewers()) {
                     v.getCustomOverlayLayers().remove(overlay)
                     v.repaintEntireImage()
                 }
                 state.overlay = null
             })
-            stage.show()
+            if (present != null) present(stage, { !btnStop.isDisabled() || btnSaveAll.isDisabled() })
+            else stage.show()
 
             // Do not compute on open — the button is the whole point. Just attach the
             // (empty) overlay with the current style and prompt for Compute.
