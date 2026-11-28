@@ -1,3 +1,29 @@
+# 0.2.0 验证记录
+
+新增 Phenotype viewer；Spatial figures 写回 UMAP；scimap 改用 UTF-8 输出。
+
+环境：Windows、QuPath 0.7.0、JDK 25。测试图像为课程项目中的 1.tif（15,787 个细胞，11 个通道 Channel 1 … Channel 11，未分类，带 Phenotype caller 设置）。脚本版直接在 QuPath 中运行；扩展版以独立 classloader 加载候选 JAR，在 Workflow 窗口中操作。测试写入的测量值、分类、标注和属性测后全部删除，未保存图像。
+
+| 检查 | 实测 |
+|---|---|
+| 打开、坐标轴 | X 继承 Nucleus 区室与阈值 63.995，Y 为 Cell；6,230 个细胞画出，9,557 个因 Nucleus 测量值缺失未画并在状态栏注明 |
+| 象限百分比 | 面板 Channel 1+ 926（14.9 %）；独立按 `v > 阈值` 计数 926 |
+| 矩形门 | 面板 4,865 / 6,230；按保存的多边形独立重算 4,865；写入 `Gate: TestGateA` = 1 共 4,865，= 0 共 1,365，未写入 9,557 |
+| 跟随标注 | 选中标注后范围 3,790 个细胞、画出 1,581、门内 1,156，与独立统计一致；标注上 `Gate TestGateA: cells` = 1156、`% of cells` = 73.1；范围外细胞的旧值被清除 |
+| Select in QuPath | 选中 1,156 个细胞，范围保持为该标注，散点图不重置 |
+| 套索门、命名检查 | 套索门 229 个，组成表按分类拆分；名字 `channel 1` 被拒绝（与通道同名） |
+| Add / Remove to classes | 1,156 个门内细胞得到 `TestGateA`；移除后全部恢复未分类 |
+| 保存与恢复 | 关闭面板后叠加层移除；重开后两个门恢复，选中门时坐标轴从 Channel 3 自动切回 Channel 1 / 2 |
+| Delete gate | 两个门删除后细胞、标注上无 `Gate` 测量值，门属性清空 |
+| 缩放 | 滚轮缩放正常 |
+| UMAP 端到端（扩展 Workflow 内） | Cluster 页 leiden + UMAP 跑完 15,787 个细胞；`cluster_labels.csv` 新列与细胞上 `SpatialFigures: UMAP 1/2` 在 float 精度下 15,787 / 15,787 一致（最大差 4.8e-7）；Phenotype viewer 的 UMAP 模式按 7 个 cluster 上色，框选 cluster 7 得 311 / 319 |
+| scimap 编码 | 设置 `PYTHONIOENCODING=utf-8` 后不再出现 GBK 报错，空间表型图走正常路径 |
+| 构建 / 同步 | shadowJar 成功，Implementation-Version 0.2.0；6 / 6 面板同步一致；lint 5 / 5 通过 |
+
+限制：`Export gated cells CSV…` 使用系统保存对话框，未在测试中点击导出（代码与 Spatial figures 的细胞表一致）；10 万级细胞的绘制和选中速度未实测；未重启 QuPath 安装后复测。
+
+---
+
 # 0.1.4 验证记录
 
 修复 Phenotype caller 与 Spatial figures 用子串匹配通道测量列的问题：`Channel 1` 读到 `Cell: Channel 10: Mean`。

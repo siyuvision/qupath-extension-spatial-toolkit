@@ -66,7 +66,7 @@ python tools/port_panel.py <源脚本.groovy> <面板类名> <输出.groovy>
 
 `空间距离可视化QuPath/` 里的脚本是**源头**，改那边，然后重跑移植脚本。不要直接改 `src/main/groovy/` 下生成的面板，下次移植会被覆盖。
 
-0.1.2 起，扩展专有的统一窗口 presenter、生命周期与任务状态适配由 `tools/port_panel.py` 注入；保存结果图层的按钮在 `tools/panel_hooks/`。这些功能依赖扩展类，不注入独立脚本。修改后运行 `python tools/sync_panels.py`，再用 `--check` 检查五个面板没有 drift。InstanSeg 是原生扩展面板，直接维护。
+0.1.2 起，扩展专有的统一窗口 presenter、生命周期与任务状态适配由 `tools/port_panel.py` 注入；保存结果图层的按钮在 `tools/panel_hooks/`。这些功能依赖扩展类，不注入独立脚本。修改后运行 `python tools/sync_panels.py`，再用 `--check` 检查六个面板没有 drift（0.2.0 起含 Phenotype viewer）。InstanSeg 是原生扩展面板，直接维护。
 
 `WorkflowWindow.groovy` 管理四步导航与当前图像，切换时调用面板清理并重建；`SavedSpatialLayers.groovy` 把结果写为 ImageData 字符串属性并恢复 overlay，不向对象树加入结果对象。更改这两者后先在 QuPath FX 线程执行 `tools/viewer_layer_smoke.groovy` 提供的 `runViewerLayerChecks(gui, candidateClassLoader, outputFolder)`，使用真实 QuPathViewerPlus 和合成图像检查完整保存路径，输出 nearest-snapshot.json。候选 classloader 的 parent 使用 QuPathGUI 的 core classloader，避免误加载已安装旧扩展。再以 outputFolder 为参数运行 `tools/workflow_smoke.groovy`，检查实际快照的 QuPath PathIO 保存/读取、绘制、透明度、Z 层面及显示/删除行为。`tools/release_smoke.groovy` 保留已有 Scope 回归检查。使用 QuPath 0.7.0 的 `app/*` 和本次 JAR 作为 classpath。不要用 Expando 人工定义的 zPosition/tPosition 代替真实查看器 API。
 

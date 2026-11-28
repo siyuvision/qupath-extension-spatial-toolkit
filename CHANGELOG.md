@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.2.0
+
+- 新增 Phenotype viewer（Workflow `2. Phenotyping` 第二项，菜单 `2b. Phenotype viewer`）：两个 marker 或 UMAP 的散点图，带 Phenotype caller 的阈值线和四象限百分比；套索 / 矩形圈门，门内细胞在原图上勾出；缩放、平移。
+- `Save gate…` 把门写成 QuPath 自己能计数和导出的测量值：细胞上 `Gate: <门名>`（1 / 0），范围内标注上 `Gate <门名>: cells` 和 `% of cells`。门可保存多个，随图像数据保存；可加入或移出分类，供其他工具当表型使用；可导出门内细胞 CSV、设为 QuPath 选中对象。
+- Spatial figures → Cluster：`cluster_labels.csv` 增加 `umap_x, umap_y`，勾选写回时同时写 `SpatialFigures: UMAP 1/2`，供 Phenotype viewer 画 UMAP。勾选框改名为 `Write cluster and UMAP to measurements`。
+- 修复 Spatial figures 在中文 Windows 上调用 scimap 时，Python 按 GBK 输出、遇到 `µ` 报错，导致空间表型图总是退回 scimap 的备用画法。
+
 ## 0.1.4
 
 - 修复 Phenotype caller 与 Spatial figures 按通道找测量列时用"包含"匹配的问题。通道名互为前缀时（如 `Channel 1` … `Channel 11`），`Channel 1` 会读到 `Cell: Channel 10: Mean`，阈值、阳性计数、分类和导出都按 Channel 10 计算。现在通道名必须是测量名中以 `: ` 分隔的完整一段；Spatial figures 仍允许 `CD8` 这类简称匹配 `CD8 (Opal 540)`。
