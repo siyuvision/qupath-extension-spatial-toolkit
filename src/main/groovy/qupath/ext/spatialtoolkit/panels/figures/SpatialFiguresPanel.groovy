@@ -581,8 +581,40 @@ class ScimapFinder {
         }
     }
 
+    /** Where the portable runtime is unzipped: <QuPath user folder>/spatial-toolkit-python. */
+    static File bundledDir() {
+        String user = null
+        try {
+            user = qupath.lib.gui.prefs.PathPrefs.userPathProperty().get()
+        } catch (Throwable ignored) {
+        }
+        if (!user)
+            user = new File(System.getProperty('user.home'), 'QuPath/v0.7').absolutePath
+        return new File(user, 'spatial-toolkit-python')
+    }
+
+    static String bundledPython() {
+        def exe = new File(bundledDir(), 'python.exe')
+        return exe.isFile() ? exe.absolutePath : null
+    }
+
+    // probe() imports scimap, which takes seconds; the panel is rebuilt every time
+    // the workflow step is opened, so remember interpreters already found usable.
+    private static final Map<String, ScimapEnv> PROBED = new java.util.concurrent.ConcurrentHashMap<String, ScimapEnv>()
+
+    static ScimapEnv probeCached(String python) {
+        def key = python + '|' + new File(python).lastModified()
+        def hit = PROBED.get(key)
+        if (hit != null) return hit
+        def env = probe(python)
+        if (env.usable) PROBED.put(key, env)
+        return env
+    }
+
     static List<String> candidates(List<String> extraRoots = []) {
         def out = new LinkedHashSet<String>()
+        def bundled = bundledPython()
+        if (bundled) out.add(bundled)
         def home = System.getProperty('user.home')
         def localAppData = System.getenv('LOCALAPPDATA') ?: "${home}/AppData/Local"
         def appData = System.getenv('APPDATA') ?: "${home}/AppData/Roaming"
@@ -1913,7 +1945,8 @@ class SpatialFiguresPanel {
             progressPy.setPrefSize(22, 22)
             progressPy.setVisible(false)
             def labelPyAdvice = new Label(
-                    'Find Python scans conda/uv/PATH. For a project uv venv, click … and select its python.exe.')
+                    "Portable runtime: unzip spatial-toolkit-python into ${ScimapFinder.bundledDir().parent} and it is picked up automatically. " +
+                            'Otherwise Find Python scans conda/uv/PATH; for a project uv venv, click … and select its python.exe.')
             labelPyAdvice.setWrapText(true)
             labelPyAdvice.setStyle('-fx-text-fill: #666; -fx-font-size: 11px;')
 
@@ -1938,6 +1971,24 @@ class SpatialFiguresPanel {
                     labelPyAdvice.setText("Selected, but unusable: ${env.describe()}\n" +
                             "Install scimap into this uv/venv with:\n" +
                             "  uv pip install --python \"${env.path}\" scimap scanpy anndata matplotlib pandas numpy")
+                }
+            }
+
+            // No click needed when the portable runtime is installed, or when the
+            // interpreter chosen last time still works.
+            Thread.start {
+                String auto = ScimapFinder.bundledPython()
+                if (auto == null) {
+                    def last = java.util.prefs.Preferences.userRoot().node('qupath/spatial-figures').get('python', null)
+                    if (last && new File(last).isFile()) auto = last
+                }
+                if (auto == null) return
+                Platform.runLater { if (comboPython.getItems().isEmpty()) labelPyAdvice.setText("Checking ${auto} …") }
+                def env = ScimapFinder.probeCached(auto)
+                Platform.runLater {
+                    if (!comboPython.getItems().isEmpty()) return
+                    if (env.usable) adoptPython(env, false)
+                    else labelPyAdvice.setText("Found ${auto}, but it cannot run scimap: ${env.problem}")
                 }
             }
 
