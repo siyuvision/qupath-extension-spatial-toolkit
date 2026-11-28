@@ -8,6 +8,14 @@
 
 产物：`build/libs/qupath-extension-spatial-toolkit-<版本>-all.jar`
 
+## 学员版发布与版号
+
+唯一版号配置为 `build.gradle.kts` 的 `qupathExtension.version`。每次正式分发递增版号，并更新 `CHANGELOG.md`、中文说明及 `RELEASE_VALIDATION.md`。
+
+构建并完成验证后运行 `python tools/package_release.py`。产物保存在 `releases/<版本>/`，已有目录不允许覆盖。只打包明确列出的 JAR、使用说明、更新记录、验证记录、构建信息与校验值，不递归打包工作目录。build-info.json 记录 Git 基准、工作区状态、源码 SHA256 与 JAR SHA256。学生在 About Spatial Toolkit 查看版号。
+
+当前 0.1.3 对应带未提交修改的快照，不是干净 Git tag。未来每次发布宜先审阅并提交相关改动，再建立对应版本 tag；不要把旧版同名产物当作可追溯发布。
+
 ## 安装
 
 ```bash
@@ -24,7 +32,7 @@ ZipException: ZipFile invalid LOC header (bad signature)
 看起来像构建坏了，其实磁盘上的 jar 完全正常，只是运行中的 QuPath 状态错乱，
 关掉重开即可。
 
-装好后重启 QuPath，菜单 `Extensions` → `Spatial Toolkit` 下出现各个面板。
+装好后重启 QuPath，菜单 `Extensions` → `Spatial Toolkit` → `Open workflow` 打开统一流程窗口；各工具菜单会选择相应步骤。
 
 ## 面板从脚本移植
 
@@ -47,6 +55,12 @@ python tools/port_panel.py <源脚本.groovy> <面板类名> <输出.groovy>
 ## 改代码改哪边
 
 `空间距离可视化QuPath/` 里的脚本是**源头**，改那边，然后重跑移植脚本。不要直接改 `src/main/groovy/` 下生成的面板，下次移植会被覆盖。
+
+0.1.2 起，扩展专有的统一窗口 presenter、生命周期与任务状态适配由 `tools/port_panel.py` 注入；保存结果图层的按钮在 `tools/panel_hooks/`。这些功能依赖扩展类，不注入独立脚本。修改后运行 `python tools/sync_panels.py`，再用 `--check` 检查五个面板没有 drift。InstanSeg 是原生扩展面板，直接维护。
+
+`WorkflowWindow.groovy` 管理四步导航与当前图像，切换时调用面板清理并重建；`SavedSpatialLayers.groovy` 把结果写为 ImageData 字符串属性并恢复 overlay，不向对象树加入结果对象。更改这两者后先在 QuPath FX 线程执行 `tools/viewer_layer_smoke.groovy` 提供的 `runViewerLayerChecks(gui, candidateClassLoader, outputFolder)`，使用真实 QuPathViewerPlus 和合成图像检查完整保存路径，输出 nearest-snapshot.json。候选 classloader 的 parent 使用 QuPathGUI 的 core classloader，避免误加载已安装旧扩展。再以 outputFolder 为参数运行 `tools/workflow_smoke.groovy`，检查实际快照的 QuPath PathIO 保存/读取、绘制、透明度、Z 层面及显示/删除行为。`tools/release_smoke.groovy` 保留已有 Scope 回归检查。使用 QuPath 0.7.0 的 `app/*` 和本次 JAR 作为 classpath。不要用 Expando 人工定义的 zPosition/tPosition 代替真实查看器 API。
+
+GUI 验证使用独立文件名的候选 JAR；不要重建、覆盖已被运行中 classloader 打开的 JAR，即使尚未安装到 extensions。
 
 脚本那边的 `tools/lint_closures.py` 继续照跑。
 

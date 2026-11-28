@@ -1,0 +1,136 @@
+# 0.1.3 验证记录
+
+修复 0.1.2 最近邻保存图层时读取 viewer.zPosition / viewer.tPosition 的错误。实际 QuPath API 为 getZPosition() / getTPosition()；此前 Expando 测试对象人为定义小写属性，掩盖了这个不兼容。
+
+环境：Windows、QuPath 0.7.0、JDK 25。候选 JAR 以独立 classloader 加载；真实 QuPathViewerPlus 使用独立的 128 × 128 px 合成图像。当前用户图像和正在使用的最近邻面板未关闭或改写，安装文件未替换。
+
+| 检查 | 0.1.2 / 原行为 | 0.1.3 实测 |
+|---|---|---|
+| 真实 QuPathViewerPlus 读取层面 | 小写 zPosition 报 MissingPropertyException，现场复现 | 显式 getter 保存 Z=2、T=3，均正确 |
+| 最近邻完整 saveNearest → restore | 保存路径在读取 Z 时失败 | 1 层恢复，1 根连线、2 个点，Z=2 / T=3 |
+| 最近邻 + 浸润完整保存路径 | 不据旧简化 viewer 测试宣称通过 | 共 2 层恢复；合成图像原有 annotation 1 个，新增 0 个 |
+| 真实查看器生成快照 → PathIO 写入读取 | 原测试快照来自 Expando | 2 / 2 层恢复，1 根线、2 个点、2 个环带；序列化 2,658 bytes |
+| 恢复后的最近邻绘制 | 历史值见下方 | 2 / 2 点中心、1 / 1 连线中点可见 |
+| 透明度 / Z 层面 / 热图裁剪 | 历史值见下方 | 透明度 0 的 alpha=0/255；0.5 的非重叠点 alpha=128/255；错误 Z 不显示；删除原区域后仍保留保存时裁剪 |
+| 图层恢复、隐藏、删除、清空 | 历史值见下方 | overlay 数量 2 → 1 → 1 → 0 |
+| 当前用户数据检查前 → 后 | 非测试对象 | detection 6,905 → 6,905；annotation 4 → 4；custom overlay 2 → 2；当前 ImageData 对象未变 |
+| 既有 Scope 回归 | 历史值见下方 | 全图/A/A∪B/空区域分别 3/2/3 个唯一细胞/0 个；修改 A 后 1 个；导出 1 行，x=0.5000 µm、CD8=1.000000 |
+| 构建 / 面板加载 / 脚本同步 | — | shadowJar 成功；版本 0.1.3、6 个面板类加载；5/5 脚本同步一致 |
+
+回归脚本：先在真实 QuPath 中执行 tools/viewer_layer_smoke.groovy，再将输出文件夹传给 tools/workflow_smoke.groovy；tools/release_smoke.groovy 检查既有 Scope 行为。这里调用了保存按钮所用的完整 saveNearest 方法，未在用户的当前面板上点击保存或写入用户项目。
+
+限制：未替换正在运行的扩展；未完整重启 QuPath 后重新打开真实项目；未重跑分割、GPU 或 scimap；未做速度、内存或精度 benchmark。PathIO 回读显式复用合成内存服务器，因为该服务器没有可重建的 builder。
+
+---
+
+# 0.1.2 历史验证记录
+
+**补充更正：本节的简化 viewer 测试未覆盖真实 QuPathViewerPlus 的 Z/T getter，不能据此认为 Save result layer 完整调用可用。该缺陷已在 0.1.3 修复，并补入真实 viewer 测试。**
+
+验证环境：Windows、QuPath 0.7.0、JDK 25。当前扩展安装仍保持原样；GUI 检查以独立文件名候选 JAR 加载，未替换运行中的扩展，未保存用户项目。
+
+## 构建与同步
+
+| 检查 | 实测 |
+|---|---|
+| Gradle shadowJar | BUILD SUCCESSFUL |
+| Implementation-Version / 六个面板类加载 | 0.1.2 / 6 个通过 |
+| 脚本来源与生成面板同步 | 5 / 5 一致，包括扩展专有 hooks |
+| git diff --check | 通过；仅有 Git 换行提示 |
+
+## 结果图层回归（合成数据）
+
+执行 `tools/workflow_smoke.groovy`，使用 QuPath 的真实 ImageData、ROI、overlay 与 PathIO，未用替代实现模拟保存。合成 RGB 图像为 128 × 128 px，含 1 个原有矩形 annotation；最近邻输入为 1 根连线、A/B 各 1 个点、1 个热图采样点；浸润输入为 1 个内环、1 个外环。测试未衡量最近邻搜索或浸润计数算法精度。
+
+| 场景 | 预期 | 实测 |
+|---|---|---|
+| 两种结果整组保存 | 2 层，不新增对象 | 2 层；annotation 仍 1 个、detection 仍 0 个 |
+| 修改保存后的 live preview | 保存快照不变 | 预览 x 改为 77 px，保存值仍 20 px |
+| QuPath PathIO 写入后读取 | 几何、名称和样式保留 | 2 / 2 层；1 根线、2 个点、2 个环带恢复；序列化 2,647 bytes |
+| 最近邻恢复绘制 | 点和连线均可见 | 2 / 2 点中心、1 / 1 连线中点有非零 alpha |
+| 透明度 0 | 完全透明 | 测试像素 alpha = 0 / 255 |
+| 透明度 0.5 | 非重叠点约半透明 | 点内非重叠像素 alpha = 128 / 255；重叠部分会叠加 alpha |
+| 错误 Z 层面 | 不显示 | 测试像素 alpha = 0 / 255 |
+| 浸润环带绘制 | 2 个环带可见，肿瘤中心无填充 | 2 / 2 环带内部有 alpha，中心 alpha = 0 / 255 |
+| 删除原组织 annotation | 热图仍使用保存时裁剪范围 | 原范围内有 alpha，范围外无 alpha |
+| 恢复 / 隐藏 / 删除 / 清空 | 不重复或遗留图层 | overlay 数量依次为 2 → 1 → 1 → 0；空存储属性移除 |
+
+PathIO 对内存 BufferedImage 测试服务器提示无法恢复服务器 builder；测试读取时显式传回同一个内存服务器。图层属性确实经过 QuPath 的序列化和读取，但这不等于已测试真实切片服务器重新打开。
+
+## GUI 检查
+
+| 检查 | 实测 |
+|---|---|
+| 六个工具的窗口集成 | InstanSeg、Cellpose、Phenotype caller、Nearest neighbour、Infiltration、Spatial figures 均能进入统一窗口 |
+| 步骤导航 | 表型同时显示两个空间分析入口；最近邻与浸润可互跳；有返回和作图入口 |
+| 窗口数量 | 导航后显示 1 个 Workflow 窗口 |
+| 表型 → 最近邻的显示清理 | 通道显示 JSON 与进入表型前完全一致 |
+| 图层管理开关（绑定合成图像） | visible 从 true 改为 false 并存储 |
+| 图层管理透明度（绑定合成图像） | 设为 0.35，读取存储为 0.35 |
+| 图层管理删除（绑定合成图像） | 1 层删除后剩 0 层 |
+| 当前真实切片对象数量（检查前 → 后） | detection 6,905 → 6,905；annotation 4 → 4；原有 custom overlay 1 → 1 |
+
+没有点击分割、Apply classifications、Write measurements 或保存用户项目。Cellpose 面板环境扫描检出 1 个可用 Python 环境；不据此宣称完成了 Cellpose 推理测试。
+
+## 既有 Scope 回归
+
+执行 `tools/release_smoke.groovy`，直接提取实际面板 closure，继续使用 3 个合成细胞和 0.5 µm/px：
+
+| 场景 | 实测 |
+|---|---|
+| 整图 / 区域 A / A 与 B 并集 / 空区域 | 3 / 2 / 3 个唯一细胞 / 0 个 |
+| 修改 A 的 ROI 后 | 1 个细胞，缓存未误用 |
+| 区域表导出 | 1 行，x = 0.5000 µm、CD8 = 1.000000 |
+| 导出回调连接与空区域保护 | 源码断言通过，未操作导出文件对话框 |
+
+## 本版限制
+
+- 未重跑真实切片分割、Cellpose 推理、GPU 推理或 scimap；没有速度、内存和精度 benchmark，也没有大规模图层压力测试。
+- 图层重开恢复通过 PathIO 回读和 restore 测试；尚未关闭整个 QuPath、安装新版再打开真实项目作全流程验证。当前运行的安装版未更改。
+- 切换步骤会重建面板，不保证保留临时参数或未保存的预览。保存结果图层后仍需 Ctrl+S，结果快照不会随细胞重新分割/分型自动更新。
+- 旧扩展不显示本版结果图层。结果图层不是可逐线编辑的 annotation；如需可选中的浸润环带，使用原 Create band annotations 功能。
+- 发布仍对应带未提交修改的工作区快照；源码 SHA256 与候选 JAR SHA256 由打包工具记录。
+
+---
+
+# 0.1.1 历史验证记录
+
+## 对照基准与差异
+
+基准为本机正在使用的 2026-08-22 0.1.0；它与旧版 build/libs JAR 的 SHA256 相同。不是 7 月的 dist 或 ZIP。
+
+| 检查 | 结果 |
+|---|---|
+| Gradle shadowJar，JDK 25 | BUILD SUCCESSFUL |
+| 旧 / 新 JAR 条目数（含目录） | 607 / 608 |
+| 新增 / 删除 / 内容改变 / 内容相同的非目录文件 | 1 / 0 / 8 / 584 |
+| 改变的内容 | manifest 和入口类；新增 About 菜单闭包类 |
+| 6 个面板包内文件 | 与基准逐字节相同 |
+| 新 JAR CRC | 全部通过 |
+| JAR Implementation-Version | 0.1.1 |
+| 六个面板类加载 | 全部通过，未打开 GUI |
+| 五个脚本来源与生成面板同步检查 | 5 / 5 一致 |
+
+安装版已经含有 Scope 导出修正，之前仅根据 Git 未提交状态判断为待构建更新并不准确。本版重点是发布管理，而非分析算法升级。
+
+## Scope 回归测试
+
+使用 QuPath 0.7.0 的真实 ROI 和 PathObject，由 `tools/release_smoke.groovy` 提取当前面板实际 closure 执行。3 个合成细胞质心 x=1、5、9 px，y=1 px；区域 A 为 x=0..6、B 为 x=4..10。
+
+| 场景 | 预期 | 实测 |
+|---|---|---|
+| 无选中区域 | 全图 3 个 | 3 个 |
+| 仅 A | 2 个 | 2 个 |
+| A 与 B 并集 | 重叠细胞不重复，3 个 | 3 个唯一对象 |
+| 空标注 | 0 个 | 0 个 |
+| A 改为 x=0..2 | 缓存失效，1 个 | 1 个 |
+| 区域内生成表格，0.5 µm/px | 1 行，x=0.5000 µm、CD8=1.000000 | 一致 |
+| 导出按钮连接 | 使用 exportCells，存在空区域保护 | 源码断言通过，未操作文件对话框 |
+
+## 已知限制
+
+- 本次未重跑真实切片分割、GUI 交互、GPU 推理、Cellpose 或 scimap；未做速度或精度 benchmark。
+- 独立脚本启发式 lint：浸润、分型、Cellpose 通过；最近邻脚本对 idxA / idxB 报告 2 个未声明名称。人工核实在前两行分别有 `int[] idxA`、`int[] idxB` 声明，属于数组声明识别误报。本次未修改旧 lint，不计为全部通过。
+- 本机 QuPath 正在运行，安装工具按预期拒绝覆盖；当前安装版保持不变。
+- 发布对应带未提交修改的源码快照，不能只靠 Git HEAD 复现；build-info.json 保存源码 SHA256 清单，并如实记录 dirty 状态。
+- 建议先在项目副本上检查 About 版号、区域导出行数和常用分析面板，再批量发给学员。
