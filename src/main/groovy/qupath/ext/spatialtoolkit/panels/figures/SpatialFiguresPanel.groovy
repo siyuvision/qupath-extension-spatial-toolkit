@@ -459,12 +459,23 @@ class Meas {
     }
 
     /**
+     * Whether a measurement belongs to a channel: the channel must be one whole
+     * ": "-separated part of the name, so "Channel 1" never matches
+     * "Cell: Channel 10: Mean". A short marker name ("CD8") also matches its
+     * Opal-suffixed channel part ("CD8 (Opal 540)").
+     */
+    static boolean namesChannel(String measurement, String channel) {
+        if (!measurement || !channel) return false
+        return measurement.split(': ').any { it == channel || it.startsWith(channel + ' (') }
+    }
+
+    /**
      * Pick the mean measurement for one channel in one compartment, or null.
      * Same naming conventions as the Phenotype Caller.
      */
     static String measurementFor(List<String> intensityMeasurements, String channel, String compartment) {
         def hits = intensityMeasurements.findAll {
-            it.contains(channel) && compartmentOf(it) == compartment
+            namesChannel(it, channel) && compartmentOf(it) == compartment
         }
         if (hits.isEmpty()) return null
         def meanOnly = hits.findAll { it ==~ /(?i).*[:\s]mean\s*$/ }

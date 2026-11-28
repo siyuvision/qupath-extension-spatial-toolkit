@@ -374,6 +374,18 @@ class PhenotypeCallerPanel {
             return hit ?: WHOLE_OBJECT
         }
 
+        /**
+         * Whether a measurement belongs to a channel. The channel has to be one whole
+         * ": "-separated part of the name, not a substring of it: otherwise
+         * "Channel 1" also matches "Cell: Channel 10: Mean", and because that name
+         * sorts first, Channel 1 would be gated on Channel 10's intensities.
+         */
+        def namesChannel = { String measurement, String channel ->
+            if (!measurement || !channel)
+                return false
+            return measurement.split(': ').any { it == channel }
+        }
+
         // ---------------------------------------------------------------------------
         // Entry checks
         // ---------------------------------------------------------------------------
@@ -512,7 +524,7 @@ class PhenotypeCallerPanel {
              */
             def measurementFor = { String channel, String compartment ->
                 def hits = intensityMeasurements.findAll {
-                    it.contains(channel) && compartmentOf(it) == compartment
+                    namesChannel(it, channel) && compartmentOf(it) == compartment
                 }
                 if (hits.isEmpty())
                     return null
