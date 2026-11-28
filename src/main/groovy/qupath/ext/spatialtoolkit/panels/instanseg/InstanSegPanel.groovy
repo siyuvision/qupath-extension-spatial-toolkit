@@ -208,6 +208,10 @@ class InstanSegPanel {
             def selected = hierarchy.getSelectionModel().getSelectedObjects()
                     .findAll { it.isAnnotation() && it.hasROI() }
             boolean wholeImage = selected.isEmpty()
+            // Whole image: the temporary parent below only owns the new cells, so
+            // the old ones (attached elsewhere) would stay and every cell would be
+            // there twice. Remember them and remove them once new cells exist.
+            List<PathObject> previous = wholeImage ? new ArrayList<PathObject>(hierarchy.getDetectionObjects()) : []
             List<PathObject> targets
             if (wholeImage) {
                 def roi = ROIs.createRectangleROI(0, 0,
@@ -286,9 +290,14 @@ class InstanSegPanel {
                     def results = builder.build().detectObjects(current, targets)
                     double secs = (System.currentTimeMillis() - t1) / 1000.0
 
-                    settle()
                     int failed = results.nTilesFailed()
                     int found = results.nObjectsDetected()
+                    // Only replace once there is something to replace with: a run
+                    // that found nothing leaves the old cells alone.
+                    boolean replaced = wholeImage && found > 0 && !previous.isEmpty()
+                    if (replaced)
+                        Platform.runLater { hierarchy.removeObjects(previous, true) }
+                    settle()
 
                     // InstanSeg logs a failed tile and carries on, so a run that
                     // ran out of GPU memory still returns normally -- just with
@@ -312,6 +321,8 @@ class InstanSegPanel {
                         say('Step 4/4 — 完成')
                         say("  分块 ${results.nTilesProcessed()} 个，全部成功")
                         say("  检出 ${found} 个对象，用时 ${secs} s")
+                        if (replaced)
+                            say("  整图分割：已替换原有的 ${previous.size()} 个细胞（它们的分类和测量值随之删除）")
                         say(measure
                                 ? '已带强度测量，可以直接打开 Phenotype caller。'
                                 : '未测强度。Phenotype caller 需要强度，可用 Cellpose bridge 的 Measure existing cells 补上。')
