@@ -20,6 +20,14 @@
 
 ## 安装
 
+一键安装（等你关掉 QuPath → 把其他版本移到 `extension-backups\` → 运行 install.py → 核对 → 重启 QuPath）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\install.ps1
+```
+
+只复制 jar：
+
 ```bash
 python tools/install.py
 ```
