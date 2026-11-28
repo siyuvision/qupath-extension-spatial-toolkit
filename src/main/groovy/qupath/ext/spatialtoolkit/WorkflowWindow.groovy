@@ -16,6 +16,7 @@ import qupath.lib.gui.QuPathGUI
 import qupath.ext.spatialtoolkit.panels.instanseg.InstanSegPanel
 import qupath.ext.spatialtoolkit.panels.cellpose.CellposeBridgePanel
 import qupath.ext.spatialtoolkit.panels.phenotype.PhenotypeCallerPanel
+import qupath.ext.spatialtoolkit.panels.viewer.PhenotypeViewerPanel
 import qupath.ext.spatialtoolkit.panels.nn.NearestNeighbourPanel
 import qupath.ext.spatialtoolkit.panels.infiltration.InfiltrationPanel
 import qupath.ext.spatialtoolkit.panels.figures.SpatialFiguresPanel
@@ -26,7 +27,7 @@ class WorkflowWindow {
     private static final Map<QuPathGUI, WorkflowWindow> WINDOWS = new WeakHashMap<>()
     private static final Map<String, String> TITLES = [
         instanseg: 'InstanSeg', cellpose: 'Self-hosted / Cellpose',
-        phenotype: 'Phenotype caller', nn: 'Nearest neighbour explorer',
+        phenotype: 'Phenotype caller', viewer: 'Phenotype viewer', nn: 'Nearest neighbour explorer',
         infiltration: 'Infiltration analyzer', figures: 'Spatial figures']
     private final QuPathGUI gui
     private final Stage stage = new Stage()
@@ -67,7 +68,7 @@ class WorkflowWindow {
         navigation.padding = new Insets(14)
         navigation.prefWidth = 235
         ['1. Segmentation': ['instanseg', 'cellpose'],
-         '2. Phenotyping': ['phenotype'],
+         '2. Phenotyping': ['phenotype', 'viewer'],
          '3. Spatial analysis': ['nn', 'infiltration'],
          '4. Figures': ['figures']].each { heading, keys ->
             navigation.children.add(new Label(heading))
@@ -183,6 +184,12 @@ class WorkflowWindow {
         if (key in ['instanseg', 'cellpose']) addNext('phenotype', 'Next: Phenotype caller →')
         if (key == 'phenotype') {
             addNext('instanseg', '← Segmentation')
+            addNext('viewer', 'Next: Phenotype viewer →')
+            addNext('nn', 'Next: Nearest neighbour →')
+            addNext('infiltration', 'Next: Infiltration →')
+        }
+        if (key == 'viewer') {
+            addNext('phenotype', '← Phenotype caller')
             addNext('nn', 'Next: Nearest neighbour →')
             addNext('infiltration', 'Next: Infiltration →')
         }
@@ -219,6 +226,7 @@ class WorkflowWindow {
                 case 'instanseg': InstanSegPanel.show(gui, present); break
                 case 'cellpose': CellposeBridgePanel.show(gui, present); break
                 case 'phenotype': PhenotypeCallerPanel.show(gui, present); break
+                case 'viewer': PhenotypeViewerPanel.show(gui, present); break
                 case 'nn': NearestNeighbourPanel.show(gui, present); break
                 case 'infiltration': InfiltrationPanel.show(gui, present); break
                 case 'figures': SpatialFiguresPanel.show(gui, present); break

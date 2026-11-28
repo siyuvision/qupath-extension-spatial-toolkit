@@ -1,0 +1,1623 @@
+package qupath.ext.spatialtoolkit.panels.viewer
+
+/**
+ * Phenotype Viewer for QuPath
+ *
+ * A flow-cytometry style look at classified cells: one marker against another
+ * (or UMAP from Spatial Figures), coloured by phenotype. Draw a gate with the
+ * lasso or a rectangle and the gated cells are outlined on the image.
+ *
+ * A gate is only a picture until it is saved. "Save gate" writes it into the
+ * data QuPath itself counts and exports:
+ *   - every cell in scope gets "Gate: <name>" = 1 inside, 0 outside
+ *   - every annotation in scope gets "Gate <name>: cells" and "... % of cells"
+ * Classifications are untouched unless "Add to classes" is pressed.
+ *
+ * Thresholds and compartments come from the Phenotype Caller's settings on the
+ * same image, so the quadrant lines are the gates that made the phenotypes.
+ *
+ * Tested against QuPath 0.7.0.
+ */
+
+import javafx.application.Platform
+import javafx.beans.property.ReadOnlyStringWrapper
+import javafx.collections.FXCollections
+import javafx.geometry.Insets
+import javafx.geometry.Pos
+import javafx.scene.Scene
+import javafx.scene.canvas.Canvas
+import javafx.scene.control.Button
+import javafx.scene.control.CheckBox
+import javafx.scene.control.ColorPicker
+import javafx.scene.control.ComboBox
+import javafx.scene.control.Label
+import javafx.scene.control.Separator
+import javafx.scene.control.TableColumn
+import javafx.scene.control.TableView
+import javafx.scene.control.ToggleButton
+import javafx.scene.control.ToggleGroup
+import javafx.scene.control.Tooltip
+import javafx.scene.image.PixelFormat
+import javafx.scene.image.WritableImage
+import javafx.scene.input.MouseButton
+import javafx.scene.layout.FlowPane
+import javafx.scene.layout.HBox
+import javafx.scene.layout.Pane
+import javafx.scene.layout.Priority
+import javafx.scene.layout.VBox
+import javafx.scene.paint.Color
+import javafx.scene.shape.Rectangle
+import javafx.stage.FileChooser
+import javafx.stage.Stage
+import java.awt.BasicStroke
+import java.awt.Graphics2D
+import java.awt.RenderingHints
+import java.awt.geom.Ellipse2D
+import java.awt.geom.Path2D
+import java.awt.image.BufferedImage
+import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.prep.PreparedGeometryFactory
+import qupath.fx.dialogs.Dialogs
+import qupath.lib.gui.viewer.OverlayOptions
+import qupath.lib.gui.viewer.overlays.AbstractOverlay
+import qupath.lib.images.ImageData
+import qupath.lib.objects.PathObject
+import qupath.lib.objects.classes.PathClass
+import qupath.lib.objects.classes.PathClassTools
+import qupath.lib.objects.hierarchy.events.PathObjectSelectionListener
+import qupath.lib.regions.ImageRegion
+import static qupath.lib.gui.scripting.QPEx.getCurrentViewer
+import static qupath.lib.gui.scripting.QPEx.getQuPath
+import qupath.lib.gui.QuPathGUI
+
+
+// ---------------------------------------------------------------------------
+// Measurement names (same class as Spatial Figures)
+// ---------------------------------------------------------------------------
+
+class Meas {
+
+    static final List COMPARTMENTS = ['Nucleus', 'Cytoplasm', 'Membrane', 'Cell']
+    static final String WHOLE = 'Whole object'
+
+    static String compartmentOf(String measurement) {
+        if (measurement == null) return WHOLE
+        String lower = measurement.toLowerCase()
+        def hit = COMPARTMENTS.find { lower.startsWith(it.toLowerCase() + ':') }
+        if (hit != null) return hit
+        hit = COMPARTMENTS.find { lower.contains(': ' + it.toLowerCase() + ':') }
+        return hit ?: WHOLE
+    }
+
+    static String shortMarker(String channel) {
+        channel?.replaceAll(/\s*\(\s*Opal\s*\d+\s*\)\s*$/, '')?.trim()
+    }
+
+    /**
+     * Whether a measurement belongs to a channel: the channel must be one whole
+     * ": "-separated part of the name, so "Channel 1" never matches
+     * "Cell: Channel 10: Mean". A short marker name ("CD8") also matches its
+     * Opal-suffixed channel part ("CD8 (Opal 540)").
+     */
+    static boolean namesChannel(String measurement, String channel) {
+        if (!measurement || !channel) return false
+        return measurement.split(': ').any { it == channel || it.startsWith(channel + ' (') }
+    }
+
+    /**
+     * Pick the mean measurement for one channel in one compartment, or null.
+     * Same naming conventions as the Phenotype Caller.
+     */
+    static String measurementFor(List<String> intensityMeasurements, String channel, String compartment) {
+        def hits = intensityMeasurements.findAll {
+            namesChannel(it, channel) && compartmentOf(it) == compartment
+        }
+        if (hits.isEmpty()) return null
+        def meanOnly = hits.findAll { it ==~ /(?i).*[:\s]mean\s*$/ }
+        if (meanOnly.isEmpty()) meanOnly = hits.findAll { it.toLowerCase().contains('mean') }
+        return meanOnly ? meanOnly[0] : hits[0]
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Per-image settings (same class as the Phenotype Caller)
+// ---------------------------------------------------------------------------
+
+class ImageSettings {
+
+    private static final String FIELD = '\u001F'
+    private static final String RECORD = '\u001E'
+
+    static Map<String, String> load(imageData, String key) {
+        try {
+            def raw = imageData?.getProperty(key)
+            if (!(raw instanceof String) || raw.isEmpty())
+                return [:]
+            def out = [:]
+            raw.split(RECORD).each { rec ->
+                if (!rec) return
+                int i = rec.indexOf(FIELD)
+                if (i > 0)
+                    out[rec.substring(0, i)] = rec.substring(i + 1)
+            }
+            return out
+        } catch (Exception ignored) {
+            return [:]
+        }
+    }
+
+    static void save(imageData, String key, Map<String, String> values) {
+        try {
+            if (imageData == null)
+                return
+            if (values.isEmpty()) {
+                imageData.removeProperty(key)
+                return
+            }
+            def sb = new StringBuilder()
+            values.each { k, v ->
+                if (k == null || v == null) return
+                if (sb.length() > 0) sb.append(RECORD)
+                sb.append(k).append(FIELD).append(v)
+            }
+            imageData.setProperty(key, sb.toString())
+        } catch (Exception ignored) {
+        }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// A gate: a polygon in the plotted (transformed) coordinates of two axes.
+//
+// Stored with the axes it was drawn on, so its cells are the same whichever
+// axes are on screen later. Saved on the image as plain text, one record per
+// gate: x measurement, y measurement, log flag, "x,y;x,y;..." points.
+// ---------------------------------------------------------------------------
+
+class CellGate {
+
+    private static final String SEP = '\u001D'
+
+    String name
+    String xMeas
+    String yMeas
+    boolean log
+    List<double[]> points = []
+    private Path2D.Double cached
+
+    Path2D.Double path() {
+        if (cached == null) {
+            def p = new Path2D.Double()
+            for (int i = 0; i < points.size(); i++) {
+                double[] pt = points[i]
+                if (i == 0) p.moveTo(pt[0], pt[1])
+                else p.lineTo(pt[0], pt[1])
+            }
+            p.closePath()
+            cached = p
+        }
+        return cached
+    }
+
+    boolean sameAxes(String x, String y, boolean lg) {
+        return xMeas == x && yMeas == y && log == lg
+    }
+
+    CellGate named(String n) {
+        return new CellGate(name: n, xMeas: xMeas, yMeas: yMeas, log: log, points: points)
+    }
+
+    String encode() {
+        def pts = points.collect { double[] p -> "${p[0]},${p[1]}" }.join(';')
+        return [xMeas, yMeas, String.valueOf(log), pts].join(SEP)
+    }
+
+    static CellGate decode(String name, String text) {
+        try {
+            def f = text.split(SEP, -1)
+            if (f.length < 4) return null
+            def pts = []
+            for (String rec : f[3].split(';')) {
+                if (!rec) continue
+                def xy = rec.split(',')
+                pts.add([Double.parseDouble(xy[0]), Double.parseDouble(xy[1])] as double[])
+            }
+            if (pts.size() < 3) return null
+            return new CellGate(name: name, xMeas: f[0], yMeas: f[1],
+                    log: Boolean.parseBoolean(f[2]), points: pts)
+        } catch (Exception ignored) {
+            return null
+        }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Axis transform and ticks.
+//
+// The log axis is a signed log1p, the same transform the Phenotype Caller's
+// "Log scale" histogram uses for positive values, so a threshold sits where
+// the caller showed it.
+// ---------------------------------------------------------------------------
+
+class AxisMath {
+
+    static double fwd(double v, boolean log) {
+        if (!log) return v
+        return v >= 0 ? Math.log1p(v) : -Math.log1p(-v)
+    }
+
+    static double inv(double v, boolean log) {
+        if (!log) return v
+        return v >= 0 ? Math.expm1(v) : -Math.expm1(-v)
+    }
+
+    /** Ticks in plotted units. A log axis gets round raw values (0, 1, 2, 3, 5, 10, ...). */
+    static List<Double> ticks(double lo, double hi, boolean log) {
+        def out = []
+        if (!(hi > lo)) return out
+        if (log) {
+            def raw = [0d]
+            for (int e = -2; e <= 6; e++)
+                for (double m : [1d, 2d, 3d, 5d]) {
+                    double v = m * Math.pow(10, e)
+                    raw.add(v)
+                    raw.add(-v)
+                }
+            def inRange = raw.collect { fwd(it as double, true) }.findAll { it >= lo && it <= hi }.sort()
+            if (inRange.size() > 8)
+                inRange = raw.findAll { double v -> v == 0d || Math.abs(Math.log10(Math.abs(v)) % 1) < 1e-9 }
+                        .collect { fwd(it as double, true) }.findAll { it >= lo && it <= hi }.sort()
+            return inRange
+        }
+        double raw = (hi - lo) / 6
+        double mag = Math.pow(10, Math.floor(Math.log10(raw)))
+        double norm = raw / mag
+        double step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag
+        double t = Math.ceil(lo / step) * step
+        while (t <= hi + step * 1e-9) {
+            out.add(Math.abs(t) < step * 1e-9 ? 0d : t)
+            t += step
+        }
+        return out
+    }
+
+    static String fmt(double v) {
+        double a = Math.abs(v)
+        if (a == 0) return '0'
+        if (a >= 10000 || a < 0.01) return String.format(Locale.ROOT, '%.1e', v)
+        if (a >= 100) return String.format(Locale.ROOT, '%.0f', v)
+        if (a >= 10) return String.format(Locale.ROOT, '%.1f', v)
+        return String.format(Locale.ROOT, '%.2f', v)
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// The two loops that touch every cell, statically compiled so a slide's worth
+// of points redraws while dragging.
+// ---------------------------------------------------------------------------
+
+class ScatterMath {
+
+    /** Paint 2x2 px points into an ARGB buffer, 75 % over what is already there. */
+    @groovy.transform.CompileStatic
+    static void render(int[] buf, int w, int h, double[] tx, double[] ty, int[] col, int[] order,
+                       int step, double x0, double x1, double y0, double y1) {
+        double sx = w / (x1 - x0)
+        double sy = h / (y1 - y0)
+        for (int k = 0; k < order.length; k += step) {
+            int i = order[k]
+            int px = (int) Math.floor((tx[i] - x0) * sx)
+            int py = (int) Math.floor((y1 - ty[i]) * sy)
+            if (px < 0 || py < 0 || px >= w || py >= h) continue
+            int c = col[i]
+            blend(buf, w, h, px, py, c)
+            blend(buf, w, h, px + 1, py, c)
+            blend(buf, w, h, px, py + 1, c)
+            blend(buf, w, h, px + 1, py + 1, c)
+        }
+    }
+
+    @groovy.transform.CompileStatic
+    private static void blend(int[] buf, int w, int h, int x, int y, int c) {
+        if (x >= w || y >= h) return
+        int idx = y * w + x
+        int b = buf[idx]
+        int r = ((((c >> 16) & 255) * 3) + ((b >> 16) & 255)) >> 2
+        int g = ((((c >> 8) & 255) * 3) + ((b >> 8) & 255)) >> 2
+        int bl = (((c & 255) * 3) + (b & 255)) >> 2
+        buf[idx] = -16777216 | (r << 16) | (g << 8) | bl
+    }
+
+    /** Which of the first n points lie inside the path. */
+    @groovy.transform.CompileStatic
+    static boolean[] inside(double[] tx, double[] ty, int n, Path2D path) {
+        def b = path.getBounds2D()
+        double x0 = b.getMinX(), x1 = b.getMaxX(), y0 = b.getMinY(), y1 = b.getMaxY()
+        boolean[] out = new boolean[n]
+        for (int i = 0; i < n; i++) {
+            double x = tx[i], y = ty[i]
+            if (x < x0 || x > x1 || y < y0 || y > y1) continue
+            out[i] = path.contains(x, y)
+        }
+        return out
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Gated cells on the image: outlines when zoomed in, dots when zoomed out.
+// Draws only; never changes classifications or the selection.
+// ---------------------------------------------------------------------------
+
+class GatedCellsOverlay extends AbstractOverlay {
+
+    List<PathObject> cells = []
+    java.awt.Color color = new java.awt.Color(255, 255, 0)
+    double lineWidth = 1.5
+
+    GatedCellsOverlay(OverlayOptions options) {
+        super(options)
+        setOpacity(1.0)
+    }
+
+    @Override
+    void paintOverlay(Graphics2D g, ImageRegion region, double downsample,
+                      ImageData<BufferedImage> imageData, boolean paintCompletely) {
+        def list = cells
+        if (list == null || list.isEmpty())
+            return
+        double stroke = Math.max(lineWidth * downsample, downsample * 0.5)
+        double pad = Math.max(stroke * 2, downsample * 4)
+        double x0 = Double.NEGATIVE_INFINITY, y0 = Double.NEGATIVE_INFINITY
+        double x1 = Double.POSITIVE_INFINITY, y1 = Double.POSITIVE_INFINITY
+        if (region != null) {
+            x0 = region.getX() - pad; y0 = region.getY() - pad
+            x1 = region.getX() + region.getWidth() + pad
+            y1 = region.getY() + region.getHeight() + pad
+        }
+        // Zoomed out, outlines merge into a smear; a dot per cell stays readable
+        boolean dots = downsample > 4
+        double r = 2.5 * downsample
+        def dot = new Ellipse2D.Double()
+        Graphics2D g2d = (Graphics2D) g.create()
+        try {
+            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            setAlphaComposite(g2d)
+            g2d.setColor(color)
+            g2d.setStroke(new BasicStroke((float) stroke))
+            for (PathObject cell : list) {
+                def roi = cell.getROI()
+                if (roi == null) continue
+                if (roi.getBoundsX() > x1 || roi.getBoundsX() + roi.getBoundsWidth() < x0) continue
+                if (roi.getBoundsY() > y1 || roi.getBoundsY() + roi.getBoundsHeight() < y0) continue
+                if (dots) {
+                    dot.setFrame(roi.getCentroidX() - r, roi.getCentroidY() - r, 2 * r, 2 * r)
+                    g2d.fill(dot)
+                } else {
+                    def shape = roi.getShape()
+                    if (shape != null)
+                        g2d.draw(shape)
+                }
+            }
+        } finally {
+            g2d.dispose()
+        }
+    }
+}
+
+class PhenotypeViewerPanel {
+
+    private static final PANEL_TITLE = 'Phenotype viewer'
+    private static final CELL_COMPARTMENTS = ['Nucleus', 'Cytoplasm', 'Membrane', 'Cell']
+    private static final WHOLE_OBJECT = 'Whole object'
+    private static final PHENOTYPE_KEY = 'spatialtoolkit.phenotype.v1'
+    private static final GATES_KEY = 'spatialtoolkit.viewer.gates.v1'
+    private static final VIEW_KEY = 'spatialtoolkit.viewer.v1'
+    private static final GATE_PREFIX = 'Gate: '
+    private static final UMAP_X = 'SpatialFigures: UMAP 1'
+    private static final UMAP_Y = 'SpatialFigures: UMAP 2'
+    private static final CLUSTER_MEAS = 'SpatialFigures: cluster'
+    private static final CURRENT_GATE = 'Current drawing'
+    private static final MODE_MARKERS = 'Markers'
+    private static final MODE_UMAP = 'UMAP'
+    private static final MAX_DRAWN = 200000
+    private static final SELECT_CONFIRM = 50000
+
+    static void show(QuPathGUI gui, Closure present = null) {
+        // ---------------------------------------------------------------------------
+        // Entry checks
+        // ---------------------------------------------------------------------------
+
+        def qupath = gui
+        def viewer = getCurrentViewer()
+        if (viewer == null || viewer.getImageData() == null) {
+            Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image before running this script.')
+            return
+        }
+        def imageData = viewer.getImageData()
+        def hierarchy = imageData.getHierarchy()
+        def server = imageData.getServer()
+        def detections = new ArrayList<PathObject>(hierarchy.getDetectionObjects().findAll { it.getROI() != null })
+        if (detections.isEmpty()) {
+            Dialogs.showErrorMessage(PANEL_TITLE, 'No cells found. Segment cells first.')
+            return
+        }
+
+        def cal = server.getPixelCalibration()
+        boolean calibrated = cal.hasPixelSizeMicrons()
+        double pxUm = calibrated ? cal.getAveragedPixelSizeMicrons() : 1d
+        def imageName = server.getMetadata()?.getName() ?: 'image'
+        def channels = (0..<server.nChannels()).collect { server.getChannel(it).getName() }
+
+        // Measurement names, from cells spread over the whole list: UMAP and gate
+        // measurements can sit on only some of the cells.
+        def allMeasurements = new TreeSet<String>()
+        int scanStep = Math.max(1, (int) (detections.size() / 2000))
+        for (int i = 0; i < detections.size(); i += scanStep)
+            allMeasurements.addAll(detections[i].getMeasurementList().getNames())
+
+        def intensityMeasurements = allMeasurements.findAll { m ->
+            channels.any { ch -> ch && Meas.namesChannel(m, ch) }
+        }.toList().sort()
+        def compartmentsPresent = CELL_COMPARTMENTS.findAll { c ->
+            intensityMeasurements.any { Meas.compartmentOf(it) == c }
+        }
+        if (intensityMeasurements.any { Meas.compartmentOf(it) == WHOLE_OBJECT })
+            compartmentsPresent.add(WHOLE_OBJECT)
+        def defaultCompartment = ['Cell', 'Nucleus', 'Cytoplasm', 'Membrane', WHOLE_OBJECT]
+                .find { compartmentsPresent.contains(it) } ?: WHOLE_OBJECT
+
+        // What the Phenotype Caller stored on this image: per marker compartment,
+        // threshold, and whether it showed a log scale.
+        def phenoSettings = ImageSettings.load(imageData, PHENOTYPE_KEY)
+        def markers = new LinkedHashMap<String, Map>()
+        for (String ch : channels) {
+            def m = Meas.shortMarker(ch)
+            if (!m || m ==~ /(?i)(dapi|autofluorescence|af)/) continue
+            String inherited = phenoSettings["row.${m}.compartment".toString()]
+            if (inherited != null && inherited.startsWith('Whole object')) inherited = WHOLE_OBJECT
+            String meas = null
+            for (String c : [inherited ?: defaultCompartment, defaultCompartment] + compartmentsPresent) {
+                meas = Meas.measurementFor(intensityMeasurements, ch, c)
+                if (meas != null) break
+            }
+            if (meas == null) continue
+            // A threshold belongs to the measurement it was set on; drop it if this
+            // marker fell back to another compartment.
+            double thr = Double.NaN
+            def t = phenoSettings["row.${m}.threshold".toString()]
+            if (t && inherited && Meas.compartmentOf(meas) == inherited) {
+                try { thr = Double.parseDouble(t) } catch (NumberFormatException ignored) { }
+            }
+            markers.put(m, [channel: ch, measurement: meas, threshold: thr])
+        }
+        boolean hasUmap = allMeasurements.contains(UMAP_X) && allMeasurements.contains(UMAP_Y)
+        boolean hasCluster = allMeasurements.contains(CLUSTER_MEAS)
+        if (markers.isEmpty() && !hasUmap) {
+            Dialogs.showErrorMessage(PANEL_TITLE,
+                    'The cells carry no marker intensities.\n\n' +
+                            'Measure intensities when segmenting (InstanSeg / Cellpose Bridge),\n' +
+                            'or run Spatial Figures → Cluster with UMAP to plot UMAP instead.')
+            return
+        }
+        boolean defaultLog = phenoSettings['logScale'] != null ? Boolean.parseBoolean(phenoSettings['logScale']) : true
+
+        def state = [
+                scopeAnns  : [],
+                scopeCells : detections,
+                annCells   : [:],
+                axisCache  : [:],
+                plot       : null,     // [axes, data, col, order, quad]
+                view       : null,     // [x0, x1, y0, y1] in plotted units
+                full       : null,
+                current    : null,     // the gate being drawn, not saved
+                gates      : new LinkedHashMap<String, CellGate>(),
+                active     : null,     // saved gate shown, or null for the current drawing
+                members    : [],
+                drawing    : null,
+                panLast    : null,
+                restoring  : false,
+                redrawQueued: false
+        ]
+        ImageSettings.load(imageData, GATES_KEY).each { k, v ->
+            def g = CellGate.decode(k, v)
+            if (g != null) state.gates.put(k, g)
+        }
+
+        def escCsv = { String s -> '"' + (s ?: '').replace('"', '""') + '"' }
+
+        // ---------------------------------------------------------------------------
+        // Scope: the cells of the selected annotations, or the whole image
+        // ---------------------------------------------------------------------------
+
+        /** Cells whose centroid falls inside the annotation, cached per ROI. */
+        def cellsInAnnotation = { PathObject ann ->
+            if (ann == null || ann.getROI() == null) return []
+            def roi = ann.getROI()
+            def key = System.identityHashCode(roi)
+            def hit = state.annCells[key]
+            if (hit != null) return hit
+            def g = roi.getGeometry()
+            def prepared = PreparedGeometryFactory.prepare(g)
+            def factory = g.getFactory()
+            double bx0 = roi.getBoundsX(), by0 = roi.getBoundsY()
+            double bx1 = bx0 + roi.getBoundsWidth(), by1 = by0 + roi.getBoundsHeight()
+            def out = []
+            for (PathObject det : detections) {
+                def r = det.getROI()
+                double cx = r.getCentroidX(), cy = r.getCentroidY()
+                if (cx < bx0 || cx > bx1 || cy < by0 || cy > by1) continue
+                try {
+                    if (prepared.contains(factory.createPoint(new Coordinate(cx, cy))))
+                        out.add(det)
+                } catch (Exception ignored) {
+                }
+            }
+            state.annCells[key] = out
+            return out
+        }
+
+        def computeScopeCells = {
+            def anns = state.scopeAnns as List
+            if (anns == null || anns.isEmpty())
+                return detections
+            def seen = new LinkedHashSet<PathObject>()
+            for (PathObject ann : anns)
+                seen.addAll(cellsInAnnotation(ann))
+            return new ArrayList<PathObject>(seen)
+        }
+
+        // ---------------------------------------------------------------------------
+        // Axis data and gate membership
+        // ---------------------------------------------------------------------------
+
+        /** Values of two measurements for the scope cells; cells missing either are left out. */
+        def axisData = { String xMeas, String yMeas, boolean log ->
+            def key = xMeas + '\u001F' + yMeas + '\u001F' + log
+            def hit = state.axisCache[key]
+            if (hit != null) return hit
+            def cells = state.scopeCells as List<PathObject>
+            int size = cells.size()
+            double[] rx = new double[size]
+            double[] ry = new double[size]
+            double[] tx = new double[size]
+            double[] ty = new double[size]
+            def objs = new ArrayList<PathObject>(size)
+            int n = 0
+            for (PathObject c : cells) {
+                def ml = c.getMeasurementList()
+                double a = ml.getOrDefault(xMeas, Double.NaN)
+                double b = ml.getOrDefault(yMeas, Double.NaN)
+                if (Double.isNaN(a) || Double.isNaN(b) || Double.isInfinite(a) || Double.isInfinite(b))
+                    continue
+                objs.add(c)
+                rx[n] = a
+                ry[n] = b
+                tx[n] = AxisMath.fwd(a, log)
+                ty[n] = AxisMath.fwd(b, log)
+                n++
+            }
+            def res = [objs: objs, n: n, excluded: size - n,
+                       rx: Arrays.copyOf(rx, n), ry: Arrays.copyOf(ry, n),
+                       tx: Arrays.copyOf(tx, n), ty: Arrays.copyOf(ty, n)]
+            state.axisCache[key] = res
+            return res
+        }
+
+        /** Cells of the scope inside a gate, judged on the axes the gate was drawn on. */
+        def membersOf = { CellGate g ->
+            if (g == null)
+                return [members: [], universe: 0, mask: null, data: null]
+            def d = axisData(g.xMeas, g.yMeas, g.log)
+            boolean[] mask = ScatterMath.inside(d.tx as double[], d.ty as double[], d.n as int, g.path())
+            def out = new ArrayList<PathObject>()
+            for (int i = 0; i < mask.length; i++)
+                if (mask[i]) out.add(d.objs[i])
+            return [members: out, universe: d.n, mask: mask, data: d]
+        }
+
+        def activeGate = {
+            state.active == null ? state.current : state.gates[state.active]
+        }
+
+        /** Class components across every cell, for checking gate names against them. */
+        def classComponents = {
+            def seen = new HashSet<PathClass>()
+            def names = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER)
+            for (PathObject det : detections) {
+                def pc = det.getPathClass()
+                if (pc != null && seen.add(pc))
+                    names.addAll(PathClassTools.splitNames(pc))
+            }
+            return names
+        }
+
+        /** Problem with a new gate name, or null. A gate name becomes a class component, so it must not clash. */
+        def gateNameProblem = { String name ->
+            if (!name) return 'Enter a name.'
+            if (name.contains(':') || name.toCharArray().any { (it as int) < 32 })
+                return 'A gate name cannot contain ":" or control characters.'
+            if (name.equalsIgnoreCase(CURRENT_GATE))
+                return "'${CURRENT_GATE}' is reserved."
+            if (markers.keySet().any { it.equalsIgnoreCase(name) } || channels.any { it?.equalsIgnoreCase(name) })
+                return "'${name}' is a marker. Pick a name that is not a marker or channel."
+            if (!state.gates.containsKey(name) && classComponents().contains(name))
+                return "Cells already carry a class called '${name}'. Pick another name."
+            return null
+        }
+
+        /** Remove one component from every cell's class. Returns the cells changed. */
+        def stripFromClasses = { String name ->
+            def changed = []
+            for (PathObject det : detections) {
+                def pc = det.getPathClass()
+                if (pc == null) continue
+                def parts = PathClassTools.splitNames(pc)
+                if (!parts.contains(name)) continue
+                def rest = parts.findAll { it != name }
+                det.setPathClass(rest.isEmpty() ? null : PathClass.fromCollection(rest))
+                changed.add(det)
+            }
+            return changed
+        }
+
+        def saveGates = {
+            def out = new LinkedHashMap<String, String>()
+            state.gates.each { k, g -> out.put(k, g.encode()) }
+            ImageSettings.save(imageData, GATES_KEY, out)
+        }
+
+        /** Write a saved gate into cell and annotation measurements. */
+        def writeGateMeasurements = { CellGate g ->
+            def m = membersOf(g)
+            def inside = new HashSet<PathObject>(m.members)
+            def cellName = GATE_PREFIX + g.name
+            for (PathObject det : detections)
+                det.getMeasurementList().removeMeasurements(cellName)
+            for (PathObject c : m.data.objs)
+                c.getMeasurementList().put(cellName, inside.contains(c) ? 1d : 0d)
+            hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, detections)
+
+            def annCount = "Gate ${g.name}: cells".toString()
+            def annPct = "Gate ${g.name}: % of cells".toString()
+            def allAnns = new ArrayList<PathObject>(hierarchy.getAnnotationObjects())
+            for (PathObject ann : allAnns)
+                ann.getMeasurementList().removeMeasurements(annCount, annPct)
+            def universe = new HashSet<PathObject>(m.data.objs)
+            def anns = state.scopeAnns as List<PathObject>
+            for (PathObject ann : anns) {
+                def cs = cellsInAnnotation(ann).findAll { universe.contains(it) }
+                int k = cs.count { inside.contains(it) } as int
+                ann.getMeasurementList().put(annCount, (double) k)
+                ann.getMeasurementList().put(annPct, cs.isEmpty() ? Double.NaN : 100d * k / cs.size())
+            }
+            if (!allAnns.isEmpty())
+                hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, allAnns)
+            return [inGate: inside.size(), universe: m.universe, anns: anns.size()]
+        }
+
+        def removeGateMeasurements = { String name ->
+            def cellName = GATE_PREFIX + name
+            for (PathObject det : detections)
+                det.getMeasurementList().removeMeasurements(cellName)
+            hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, detections)
+            def allAnns = new ArrayList<PathObject>(hierarchy.getAnnotationObjects())
+            for (PathObject ann : allAnns)
+                ann.getMeasurementList().removeMeasurements("Gate ${name}: cells".toString(), "Gate ${name}: % of cells".toString())
+            if (!allAnns.isEmpty())
+                hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, allAnns)
+        }
+
+        /** A highlight colour unlike every channel on screen. */
+        def pickHighlightColour = {
+            def shown = []
+            try {
+                viewer.getImageDisplay().selectedChannels().each { info ->
+                    def c = info.getColor()
+                    if (c != null) shown.add(c as int)
+                }
+            } catch (Throwable ignored) {
+            }
+            for (String hex : ['#ffff00', '#00ff00', '#ff00ff', '#00ffff', '#ff8000', '#ff0000']) {
+                def c = java.awt.Color.decode(hex)
+                float[] hc = java.awt.Color.RGBtoHSB(c.getRed(), c.getGreen(), c.getBlue(), null)
+                boolean clash = shown.any { int rgb ->
+                    def s = new java.awt.Color(rgb)
+                    float[] hs = java.awt.Color.RGBtoHSB(s.getRed(), s.getGreen(), s.getBlue(), null)
+                    if (hs[1] < 0.25f || hs[2] < 0.2f) return false
+                    float d = Math.abs(hs[0] - hc[0])
+                    return Math.min(d, 1f - d) < 0.09f
+                }
+                if (!clash) return hex
+            }
+            return '#ffffff'
+        }
+
+        // ---------------------------------------------------------------------------
+        // UI
+        // ---------------------------------------------------------------------------
+
+        Platform.runLater {
+
+            def viewSettings = ImageSettings.load(imageData, VIEW_KEY)
+            def labelStatus = new Label()
+            labelStatus.setWrapText(true)
+            labelStatus.setStyle('-fx-text-fill: #444;')
+
+            // Calls into closures declared further down
+            def redrawRef = [run: {}]
+            def axesChangedRef = [run: {}]
+            def refreshActiveRef = [run: {}]
+            def rebuildPlotRef = [run: {}]
+            def describeScopeRef = [run: {}]
+
+            // ---- scope bar --------------------------------------------------------
+
+            def labelScope = new Label()
+            labelScope.setWrapText(true)
+            labelScope.setStyle('-fx-text-fill: #2c6fbb;')
+            def cbFollow = new CheckBox('Follow selection')
+            cbFollow.setSelected(true)
+            cbFollow.setTooltip(new Tooltip('Selecting annotations in QuPath sets the scope. Selecting cells does not change it.'))
+            def btnRefreshScope = new Button('Refresh from selection')
+            def btnWhole = new Button('Whole image')
+
+            def applyScope = { List anns ->
+                state.scopeAnns = anns ?: []
+                state.scopeCells = computeScopeCells()
+                state.axisCache = [:]
+                state.current = null
+                describeScopeRef.run.call()
+                rebuildPlotRef.run.call()
+                refreshActiveRef.run.call()
+                redrawRef.run.call()
+            }
+
+            def describeScope = {
+                def anns = state.scopeAnns as List
+                if (anns == null || anns.isEmpty()) {
+                    labelScope.setText("Scope: whole image (${detections.size()} cells)")
+                    return
+                }
+                def parts = anns.collect { PathObject a ->
+                    def name = a.getName() ?: a.getPathClass()?.toString() ?: 'Annotation'
+                    "${name} (${cellsInAnnotation(a).size()})"
+                }
+                labelScope.setText("Scope: ${parts.join(' · ')} — ${(state.scopeCells as List).size()} cells")
+            }
+            describeScopeRef.run = describeScope
+
+            /** Annotations in the selection set the scope; a selection without any is ignored. */
+            def refreshScopeFromSelection = {
+                def sel = hierarchy.getSelectionModel().getSelectedObjects()
+                        .findAll { it.isAnnotation() && it.getROI() != null && !it.getROI().isEmpty() }
+                if (sel.isEmpty())
+                    return false
+                if (new HashSet(sel) == new HashSet(state.scopeAnns as List))
+                    return true
+                applyScope(sel as List)
+                return true
+            }
+            btnRefreshScope.setOnAction({ e ->
+                if (!refreshScopeFromSelection())
+                    labelStatus.setText('No annotation is selected. Use "Whole image" to plot every cell.')
+            })
+            btnWhole.setOnAction({ e -> applyScope([]) })
+
+            def selectionListener = { PathObject nowSelected, PathObject previous, Collection all ->
+                Platform.runLater {
+                    if (cbFollow.isSelected())
+                        refreshScopeFromSelection()
+                }
+            } as PathObjectSelectionListener
+            hierarchy.getSelectionModel().addPathObjectSelectionListener(selectionListener)
+
+            def scopeBar = new HBox(10, cbFollow, btnRefreshScope, btnWhole, labelScope)
+            scopeBar.setAlignment(Pos.CENTER_LEFT)
+
+            // ---- axis controls ----------------------------------------------------
+
+            def comboMode = new ComboBox<String>()
+            if (!markers.isEmpty()) comboMode.getItems().add(MODE_MARKERS)
+            if (hasUmap) comboMode.getItems().add(MODE_UMAP)
+            def comboX = new ComboBox<String>(FXCollections.observableArrayList(markers.keySet() as List))
+            def comboY = new ComboBox<String>(FXCollections.observableArrayList(markers.keySet() as List))
+            def cbLog = new CheckBox('Log scale')
+            def comboColour = new ComboBox<String>()
+            comboColour.getItems().add('Classification')
+            if (hasCluster) comboColour.getItems().add('Cluster')
+            comboColour.getItems().add('None')
+            def btnResetView = new Button('Reset zoom')
+
+            def markerNames = markers.keySet() as List
+            def pick = { String saved, String fallback, List options ->
+                saved != null && options.contains(saved) ? saved : fallback
+            }
+            state.restoring = true
+            comboMode.setValue(pick(viewSettings['mode'], comboMode.getItems()[0], comboMode.getItems()))
+            if (!markerNames.isEmpty()) {
+                comboX.setValue(pick(viewSettings['x'], markerNames[0], markerNames))
+                comboY.setValue(pick(viewSettings['y'], markerNames.size() > 1 ? markerNames[1] : markerNames[0], markerNames))
+            }
+            cbLog.setSelected(viewSettings['log'] != null ? Boolean.parseBoolean(viewSettings['log']) : defaultLog)
+            comboColour.setValue(pick(viewSettings['colour'], 'Classification', comboColour.getItems()))
+            state.restoring = false
+
+            def saveView = {
+                if (state.restoring) return
+                def map = ImageSettings.load(imageData, VIEW_KEY)
+                map.putAll([mode: comboMode.getValue() ?: '', x: comboX.getValue() ?: '', y: comboY.getValue() ?: '',
+                            log: String.valueOf(cbLog.isSelected()), colour: comboColour.getValue() ?: ''])
+                ImageSettings.save(imageData, VIEW_KEY, map)
+            }
+
+            def currentAxes = {
+                if (comboMode.getValue() == MODE_UMAP)
+                    return [x: UMAP_X, y: UMAP_Y, log: false, xLabel: 'UMAP 1', yLabel: 'UMAP 2', xMarker: null, yMarker: null]
+                def xm = comboX.getValue(), ym = comboY.getValue()
+                if (xm == null || ym == null) return null
+                boolean log = cbLog.isSelected()
+                String suffix = log ? '  (log scale)' : ''
+                return [x: markers[xm].measurement, y: markers[ym].measurement, log: log,
+                        xLabel: "${xm} — ${markers[xm].measurement}${suffix}".toString(),
+                        yLabel: "${ym} — ${markers[ym].measurement}${suffix}".toString(),
+                        xMarker: xm, yMarker: ym]
+            }
+
+            def umapHint = new Label(hasUmap ? '' : 'UMAP: run Spatial figures → Cluster with UMAP and "Write cluster and UMAP to measurements" ticked.')
+            umapHint.setStyle('-fx-text-fill: #888;')
+            def updateAxisControls = {
+                boolean umap = comboMode.getValue() == MODE_UMAP
+                comboX.setDisable(umap)
+                comboY.setDisable(umap)
+                cbLog.setDisable(umap)
+            }
+            updateAxisControls()
+
+            def axisBar = new HBox(8, new Label('Plot:'), comboMode, new Label('X:'), comboX, new Label('Y:'), comboY,
+                    cbLog, new Label('Colour by:'), comboColour, btnResetView)
+            axisBar.setAlignment(Pos.CENTER_LEFT)
+
+            // ---- plot -------------------------------------------------------------
+
+            double padL = 64, padR = 14, padT = 12, padB = 44
+            def plotPane = new Pane()
+            plotPane.setMinSize(380, 320)
+            plotPane.setPrefSize(700, 560)
+            def base = new Canvas(700, 560)
+            def top = new Canvas(700, 560)
+            plotPane.getChildren().addAll(base, top)
+            base.widthProperty().bind(plotPane.widthProperty())
+            base.heightProperty().bind(plotPane.heightProperty())
+            top.widthProperty().bind(plotPane.widthProperty())
+            top.heightProperty().bind(plotPane.heightProperty())
+
+            def plotW = { Math.max(10d, base.getWidth() - padL - padR) }
+            def plotH = { Math.max(10d, base.getHeight() - padT - padB) }
+            def toSX = { double x -> def v = state.view; padL + (x - v[0]) / (v[1] - v[0]) * plotW() }
+            def toSY = { double y -> def v = state.view; padT + (v[3] - y) / (v[3] - v[2]) * plotH() }
+            def toDX = { double sx -> def v = state.view; v[0] + (sx - padL) / plotW() * (v[1] - v[0]) }
+            def toDY = { double sy -> def v = state.view; v[3] - (sy - padT) / plotH() * (v[3] - v[2]) }
+            def insidePlot = { double sx, double sy ->
+                sx >= padL && sx <= padL + plotW() && sy >= padT && sy <= padT + plotH()
+            }
+
+            def CLUSTER_COLOURS = [0xe41a1c, 0x377eb8, 0x4daf4a, 0x984ea3, 0xff7f00, 0xa6a600,
+                                   0xa65628, 0xf781bf, 0x666666, 0x1b9e77, 0x7570b3, 0xe7298a]
+            def GATE_COLOURS = ['#d62728', '#1f77b4', '#2ca02c', '#9467bd', '#ff7f0e', '#8c564b', '#e377c2']
+            def toFx = { int rgb -> Color.rgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) }
+
+            def legendPane = new FlowPane(12, 4)
+            def colourOf = { PathObject c, String mode ->
+                if (mode == 'Cluster') {
+                    double k = c.getMeasurementList().getOrDefault(CLUSTER_MEAS, Double.NaN)
+                    return Double.isNaN(k) ? 0xb0b0b0 : CLUSTER_COLOURS[((int) k) % CLUSTER_COLOURS.size()]
+                }
+                if (mode == 'None')
+                    return 0x3f6fb5
+                def pc = c.getPathClass()
+                def rgb = pc?.getColor()
+                return rgb == null ? 0x9a9a9a : (rgb as int) & 0xFFFFFF
+            }
+
+            def recolour = {
+                def p = state.plot
+                if (p == null) return
+                String mode = comboColour.getValue()
+                def objs = p.data.objs as List<PathObject>
+                int[] col = new int[objs.size()]
+                def counts = new LinkedHashMap<String, Integer>()
+                def colours = new HashMap<String, Integer>()
+                for (int i = 0; i < col.length; i++) {
+                    def c = objs[i]
+                    col[i] = colourOf(c, mode) as int
+                    String key
+                    if (mode == 'Cluster') {
+                        double k = c.getMeasurementList().getOrDefault(CLUSTER_MEAS, Double.NaN)
+                        key = Double.isNaN(k) ? 'no cluster' : "cluster ${(int) k}".toString()
+                    } else if (mode == 'None') {
+                        key = null
+                    } else {
+                        key = c.getPathClass()?.toString() ?: 'Unclassified'
+                    }
+                    if (key != null) {
+                        counts.put(key, (counts.get(key) ?: 0) + 1)
+                        colours.put(key, col[i])
+                    }
+                }
+                p.col = col
+                legendPane.getChildren().clear()
+                counts.entrySet().sort { -it.value }.take(16).each { e ->
+                    def sw = new Rectangle(10, 10, toFx(colours.get(e.key) as int))
+                    def lab = new Label("${e.key} (${e.value})")
+                    def box = new HBox(4, sw, lab)
+                    box.setAlignment(Pos.CENTER_LEFT)
+                    legendPane.getChildren().add(box)
+                }
+                if (counts.size() > 16)
+                    legendPane.getChildren().add(new Label("… ${counts.size() - 16} more"))
+            }
+
+            def rebuildPlot = {
+                def ax = currentAxes()
+                if (ax == null) {
+                    state.plot = null
+                    return
+                }
+                def d = axisData(ax.x, ax.y, ax.log)
+                int n = d.n as int
+                int[] order = new int[n]
+                for (int i = 0; i < n; i++) order[i] = i
+                // Shuffle once so no class is always painted on top of another
+                def rnd = new Random(42)
+                for (int i = n - 1; i > 0; i--) {
+                    int j = rnd.nextInt(i + 1)
+                    int tmp = order[i]; order[i] = order[j]; order[j] = tmp
+                }
+                double[] tx = d.tx
+                double[] ty = d.ty
+                double[] rx = d.rx
+                double[] ry = d.ry
+                double x0 = Double.POSITIVE_INFINITY, x1 = Double.NEGATIVE_INFINITY
+                double y0 = Double.POSITIVE_INFINITY, y1 = Double.NEGATIVE_INFINITY
+                for (int i = 0; i < n; i++) {
+                    if (tx[i] < x0) x0 = tx[i]
+                    if (tx[i] > x1) x1 = tx[i]
+                    if (ty[i] < y0) y0 = ty[i]
+                    if (ty[i] > y1) y1 = ty[i]
+                }
+                if (n == 0) { x0 = 0; x1 = 1; y0 = 0; y1 = 1 }
+                if (x1 - x0 < 1e-9) { x0 -= 0.5; x1 += 0.5 }
+                if (y1 - y0 < 1e-9) { y0 -= 0.5; y1 += 0.5 }
+                double mx = (x1 - x0) * 0.03, my = (y1 - y0) * 0.03
+                state.full = [x0 - mx, x1 + mx, y0 - my, y1 + my] as double[]
+                state.view = Arrays.copyOf(state.full as double[], 4)
+
+                // Quadrant counts on raw values, the same "v > threshold" rule as the caller
+                double tX = ax.xMarker ? (markers[ax.xMarker].threshold as double) : Double.NaN
+                double tY = ax.yMarker ? (markers[ax.yMarker].threshold as double) : Double.NaN
+                int pp = 0, pn = 0, np = 0, nn = 0
+                if (!Double.isNaN(tX) || !Double.isNaN(tY)) {
+                    for (int i = 0; i < n; i++) {
+                        boolean xp = !Double.isNaN(tX) && rx[i] > tX
+                        boolean yp = !Double.isNaN(tY) && ry[i] > tY
+                        if (xp && yp) pp++
+                        else if (xp) pn++
+                        else if (yp) np++
+                        else nn++
+                    }
+                }
+                state.plot = [axes: ax, data: d, col: null, order: order, tX: tX, tY: tY, quad: [pp, pn, np, nn]]
+                recolour()
+                int drawn = Math.min(n, MAX_DRAWN)
+                labelStatus.setText("${n} cells plotted" +
+                        (d.excluded > 0 ? ", ${d.excluded} left out for a missing value" : '') +
+                        (n > MAX_DRAWN ? ". Showing a sample of about ${drawn}; gates always count every cell." : '.'))
+            }
+            rebuildPlotRef.run = rebuildPlot
+
+            def drawBase = {
+                def gc = base.getGraphicsContext2D()
+                double w = base.getWidth(), h = base.getHeight()
+                gc.setFill(Color.WHITE)
+                gc.fillRect(0, 0, w, h)
+                def p = state.plot
+                if (p == null || w < padL + padR + 10 || h < padT + padB + 10) {
+                    gc.setFill(Color.GRAY)
+                    gc.fillText('Choose markers to plot.', 20, 30)
+                    return
+                }
+                def v = state.view as double[]
+                int pw = (int) plotW(), ph = (int) plotH()
+                int[] buf = new int[pw * ph]
+                Arrays.fill(buf, -1)
+                int n = p.data.n as int
+                int step = Math.max(1, (int) Math.ceil(n / (double) MAX_DRAWN))
+                ScatterMath.render(buf, pw, ph, p.data.tx as double[], p.data.ty as double[], p.col as int[],
+                        p.order as int[], step, v[0], v[1], v[2], v[3])
+                def img = new WritableImage(pw, ph)
+                img.getPixelWriter().setPixels(0, 0, pw, ph, PixelFormat.getIntArgbInstance(), buf, 0, pw)
+                gc.drawImage(img, padL, padT)
+
+                gc.setStroke(Color.rgb(80, 80, 80))
+                gc.setLineWidth(1)
+                gc.strokeRect(padL + 0.5, padT + 0.5, pw, ph)
+                gc.setFill(Color.rgb(60, 60, 60))
+                boolean log = p.axes.log as boolean
+                for (double t : AxisMath.ticks(v[0], v[1], log)) {
+                    double sx = toSX(t)
+                    gc.strokeLine(sx, padT + ph, sx, padT + ph + 4)
+                    def s = AxisMath.fmt(AxisMath.inv(t, log))
+                    gc.fillText(s, sx - s.length() * 3, padT + ph + 16)
+                }
+                for (double t : AxisMath.ticks(v[2], v[3], log)) {
+                    double sy = toSY(t)
+                    gc.strokeLine(padL - 4, sy, padL, sy)
+                    def s = AxisMath.fmt(AxisMath.inv(t, log))
+                    gc.fillText(s, padL - 8 - s.length() * 6, sy + 4)
+                }
+                def xl = p.axes.xLabel as String
+                gc.fillText(xl, padL + pw / 2d - xl.length() * 3, padT + ph + 36)
+                def yl = p.axes.yLabel as String
+                gc.save()
+                gc.translate(14, padT + ph / 2d + yl.length() * 3)
+                gc.rotate(-90)
+                gc.fillText(yl, 0, 0)
+                gc.restore()
+            }
+
+            def strokeGate = { gc, CellGate g, Color colour, double width, boolean fill ->
+                if (g == null || g.points.size() < 2) return
+                double[] xs = g.points.collect { double[] pt -> toSX(pt[0]) } as double[]
+                double[] ys = g.points.collect { double[] pt -> toSY(pt[1]) } as double[]
+                if (fill) {
+                    gc.setFill(Color.color(colour.getRed(), colour.getGreen(), colour.getBlue(), 0.12))
+                    gc.fillPolygon(xs, ys, xs.length)
+                }
+                gc.setStroke(colour)
+                gc.setLineWidth(width)
+                gc.strokePolygon(xs, ys, xs.length)
+            }
+
+            def drawOverlay = {
+                def gc = top.getGraphicsContext2D()
+                double w = top.getWidth(), h = top.getHeight()
+                gc.clearRect(0, 0, w, h)
+                def p = state.plot
+                if (p == null) return
+                gc.save()
+                gc.beginPath()
+                gc.rect(padL, padT, plotW(), plotH())
+                gc.clip()
+
+                def ax = p.axes
+                boolean log = ax.log as boolean
+                double tX = p.tX as double, tY = p.tY as double
+                gc.setStroke(Color.rgb(200, 30, 30, 0.9))
+                gc.setLineWidth(1.2)
+                gc.setLineDashes(6, 4)
+                if (!Double.isNaN(tX)) {
+                    double sx = toSX(AxisMath.fwd(tX, log))
+                    gc.strokeLine(sx, padT, sx, padT + plotH())
+                }
+                if (!Double.isNaN(tY)) {
+                    double sy = toSY(AxisMath.fwd(tY, log))
+                    gc.strokeLine(padL, sy, padL + plotW(), sy)
+                }
+                gc.setLineDashes(null)
+
+                // Saved gates drawn on these axes, then the active one on top
+                int gi = 0
+                state.gates.each { String name, CellGate g ->
+                    def colour = Color.web(GATE_COLOURS[gi++ % GATE_COLOURS.size()])
+                    if (!g.sameAxes(ax.x as String, ax.y as String, log)) return
+                    boolean isActive = state.active == name
+                    strokeGate(gc, g, colour, isActive ? 2.5 : 1.2, isActive)
+                    double[] first = g.points[0]
+                    gc.setFill(colour)
+                    gc.fillText(name, toSX(first[0]) + 4, toSY(first[1]) - 4)
+                }
+                def cur = state.current as CellGate
+                if (cur != null && cur.sameAxes(ax.x as String, ax.y as String, log))
+                    strokeGate(gc, cur, Color.BLACK, state.active == null ? 2.0 : 1.0, state.active == null)
+
+                def dr = state.drawing
+                if (dr != null && dr.pts.size() >= 2) {
+                    def pts = dr.pts as List<double[]>
+                    gc.setStroke(Color.BLACK)
+                    gc.setLineWidth(1.5)
+                    gc.setLineDashes(4, 3)
+                    if (dr.tool == 'Rectangle') {
+                        double ax0 = toSX(pts[0][0]), ay0 = toSY(pts[0][1]), ax1 = toSX(pts[1][0]), ay1 = toSY(pts[1][1])
+                        gc.strokeRect(Math.min(ax0, ax1), Math.min(ay0, ay1), Math.abs(ax1 - ax0), Math.abs(ay1 - ay0))
+                    } else {
+                        double[] xs = pts.collect { double[] pt -> toSX(pt[0]) } as double[]
+                        double[] ys = pts.collect { double[] pt -> toSY(pt[1]) } as double[]
+                        gc.strokePolyline(xs, ys, xs.length)
+                    }
+                    gc.setLineDashes(null)
+                }
+                gc.restore()
+
+                // Quadrant percentages, in the corners
+                int n = p.data.n as int
+                if (n > 0 && (!Double.isNaN(tX) || !Double.isNaN(tY))) {
+                    def q = p.quad as List<Integer>
+                    def pct = { int k -> String.format(Locale.ROOT, '%d (%.1f%%)', k, 100d * k / n) }
+                    String xm = ax.xMarker, ym = ax.yMarker
+                    gc.setFill(Color.rgb(170, 20, 20))
+                    double l = padL + 6, r = padL + plotW() - 6, t = padT + 16, b = padT + plotH() - 8
+                    def put = { String s, double x, double y, boolean right ->
+                        gc.fillText(s, right ? x - s.length() * 6.2 : x, y)
+                    }
+                    if (!Double.isNaN(tX) && !Double.isNaN(tY)) {
+                        put("${xm}+ ${ym}+  ${pct(q[0])}", r, t, true)
+                        put("${xm}- ${ym}+  ${pct(q[2])}", l, t, false)
+                        put("${xm}+ ${ym}-  ${pct(q[1])}", r, b, true)
+                        put("${xm}- ${ym}-  ${pct(q[3])}", l, b, false)
+                    } else if (!Double.isNaN(tX)) {
+                        put("${xm}+  ${pct(q[0] + q[1])}", r, t, true)
+                        put("${xm}-  ${pct(q[2] + q[3])}", l, t, false)
+                    } else {
+                        put("${ym}+  ${pct(q[0] + q[2])}", r, t, true)
+                        put("${ym}-  ${pct(q[1] + q[3])}", r, b, true)
+                    }
+                }
+            }
+
+            def redraw = {
+                drawBase()
+                drawOverlay()
+            }
+            redrawRef.run = redraw
+            def requestRedraw = {
+                if (state.redrawQueued) return
+                state.redrawQueued = true
+                Platform.runLater {
+                    state.redrawQueued = false
+                    redraw()
+                }
+            }
+            plotPane.widthProperty().addListener({ o, a, b -> requestRedraw() })
+            plotPane.heightProperty().addListener({ o, a, b -> requestRedraw() })
+
+            // ---- gate panel -------------------------------------------------------
+
+            def toolGroup = new ToggleGroup()
+            def tbLasso = new ToggleButton('Lasso')
+            def tbRect = new ToggleButton('Rectangle')
+            tbLasso.setToggleGroup(toolGroup)
+            tbRect.setToggleGroup(toolGroup)
+            tbLasso.setSelected(true)
+            // Keep one tool always on
+            toolGroup.selectedToggleProperty().addListener({ o, was, now -> if (now == null) was.setSelected(true) })
+            def btnClear = new Button('Clear')
+
+            def comboGate = new ComboBox<String>()
+            comboGate.setMaxWidth(Double.MAX_VALUE)
+            def labelGate = new Label()
+            labelGate.setWrapText(true)
+
+            def table = new TableView<List>()
+            table.setPrefHeight(220)
+            table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY)
+            ['Class', 'In gate', '% of gate', '% of class'].eachWithIndex { String title, int idx ->
+                def col = new TableColumn<List, String>(title)
+                col.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[idx] as String) })
+                col.setSortable(false)
+                table.getColumns().add(col)
+            }
+            table.setPlaceholder(new Label('No cells in the gate.'))
+
+            def overlay = new GatedCellsOverlay(viewer.getOverlayOptions())
+            viewer.getCustomOverlayLayers().add(overlay)
+            def cbHighlight = new CheckBox('Show on image')
+            cbHighlight.setSelected(true)
+            def colourPicker = new ColorPicker(Color.web(viewSettings['highlight'] ?: pickHighlightColour()))
+            colourPicker.setTooltip(new Tooltip('Outline colour of gated cells on the image'))
+
+            def btnSelect = new Button('Select in QuPath')
+            def btnSave = new Button('Save gate…')
+            def btnDelete = new Button('Delete gate')
+            def btnAddClass = new Button('Add to classes')
+            def btnRemoveClass = new Button('Remove from classes')
+            def btnExport = new Button('Export gated cells CSV…')
+            [btnSelect, btnSave, btnDelete, btnAddClass, btnRemoveClass, btnExport].each { it.setMaxWidth(Double.MAX_VALUE) }
+            btnSave.setTooltip(new Tooltip('Write "Gate: <name>" on every cell in scope (1 inside, 0 outside) and the count and % on each annotation in scope.'))
+            btnAddClass.setTooltip(new Tooltip('Add the gate name to the classification of the gated cells, so the other tools can pick them as a phenotype.'))
+            btnRemoveClass.setTooltip(new Tooltip('Remove the gate name from every cell\'s classification.'))
+
+            def updateHighlight = {
+                overlay.cells = cbHighlight.isSelected() ? (state.members as List<PathObject>) : []
+                def c = colourPicker.getValue()
+                overlay.color = new java.awt.Color((float) c.getRed(), (float) c.getGreen(), (float) c.getBlue())
+                viewer.repaintEntireImage()
+            }
+            cbHighlight.selectedProperty().addListener({ o, a, b -> updateHighlight() })
+            colourPicker.valueProperty().addListener({ o, a, b ->
+                def map = ImageSettings.load(imageData, VIEW_KEY)
+                def c = colourPicker.getValue()
+                map['highlight'] = String.format('#%02x%02x%02x', (int) Math.round(c.getRed() * 255),
+                        (int) Math.round(c.getGreen() * 255), (int) Math.round(c.getBlue() * 255))
+                ImageSettings.save(imageData, VIEW_KEY, map)
+                updateHighlight()
+            })
+
+            def refreshActive = {
+                def g = activeGate()
+                def m = membersOf(g)
+                state.members = m.members
+                def members = m.members as List<PathObject>
+                int universe = m.universe as int
+                if (g == null) {
+                    labelGate.setText('No gate. Left-drag on the plot to draw one.')
+                } else {
+                    String name = g.name ?: CURRENT_GATE
+                    def p = state.plot
+                    boolean onScreen = p != null && g.sameAxes(p.axes.x as String, p.axes.y as String, p.axes.log as boolean)
+                    labelGate.setText(String.format(Locale.ROOT, '%s: %d of %d cells (%.1f%%)', name, members.size(), universe,
+                            universe == 0 ? 0d : 100d * members.size() / universe) +
+                            (onScreen ? '' : "\nDrawn on ${g.xMeas} vs ${g.yMeas}${g.log ? ' (log)' : ''}."))
+                }
+                // Composition by classification
+                def inGate = new HashMap<String, Integer>()
+                for (PathObject c : members) {
+                    def k = c.getPathClass()?.toString() ?: 'Unclassified'
+                    inGate.put(k, (inGate.get(k) ?: 0) + 1)
+                }
+                def total = new HashMap<String, Integer>()
+                if (m.data != null)
+                    for (PathObject c : (m.data.objs as List<PathObject>)) {
+                        def k = c.getPathClass()?.toString() ?: 'Unclassified'
+                        total.put(k, (total.get(k) ?: 0) + 1)
+                    }
+                def rows = inGate.entrySet().sort { -it.value }.collect { e ->
+                    int t = total.get(e.key) ?: 0
+                    [e.key, String.valueOf(e.value),
+                     String.format(Locale.ROOT, '%.1f', 100d * e.value / members.size()),
+                     t == 0 ? '' : String.format(Locale.ROOT, '%.1f', 100d * e.value / t)]
+                }
+                table.setItems(FXCollections.observableArrayList(rows))
+
+                boolean saved = state.active != null
+                btnSave.setDisable(g == null)
+                btnSave.setText(saved ? 'Update gate measurements' : 'Save gate…')
+                btnDelete.setDisable(!saved)
+                btnAddClass.setDisable(!saved || members.isEmpty())
+                btnRemoveClass.setDisable(!saved)
+                btnSelect.setDisable(members.isEmpty())
+                btnExport.setDisable(members.isEmpty())
+                btnClear.setDisable(state.current == null)
+                updateHighlight()
+                drawOverlay()
+            }
+            refreshActiveRef.run = refreshActive
+
+            def refreshGateCombo = { String select ->
+                state.restoring = true
+                comboGate.getItems().setAll([CURRENT_GATE] + (state.gates.keySet() as List))
+                comboGate.setValue(select != null && state.gates.containsKey(select) ? select : CURRENT_GATE)
+                state.active = comboGate.getValue() == CURRENT_GATE ? null : comboGate.getValue()
+                state.restoring = false
+            }
+
+            /** Put the axes back to the ones a saved gate was drawn on, if this image still has them. */
+            def applyAxesOf = { CellGate g ->
+                def p = state.plot
+                if (p != null && g.sameAxes(p.axes.x as String, p.axes.y as String, p.axes.log as boolean))
+                    return
+                state.restoring = true
+                try {
+                    if (g.xMeas == UMAP_X && g.yMeas == UMAP_Y && hasUmap) {
+                        comboMode.setValue(MODE_UMAP)
+                    } else {
+                        def xm = markers.find { k, v -> v.measurement == g.xMeas }?.key
+                        def ym = markers.find { k, v -> v.measurement == g.yMeas }?.key
+                        if (xm == null || ym == null) return
+                        comboMode.setValue(MODE_MARKERS)
+                        comboX.setValue(xm)
+                        comboY.setValue(ym)
+                        cbLog.setSelected(g.log)
+                    }
+                } finally {
+                    state.restoring = false
+                }
+                axesChangedRef.run.call(false)
+            }
+
+            comboGate.valueProperty().addListener({ o, was, now ->
+                if (state.restoring || now == null) return
+                state.active = now == CURRENT_GATE ? null : now
+                def g = activeGate()
+                if (g != null && state.active != null)
+                    applyAxesOf(g)
+                refreshActive()
+            })
+
+            btnClear.setOnAction({ e ->
+                state.current = null
+                refreshGateCombo(null)
+                refreshActive()
+            })
+
+            // ---- axis change ------------------------------------------------------
+
+            def axesChanged = { boolean clearDrawing ->
+                if (clearDrawing) state.current = null
+                updateAxisControls()
+                saveView()
+                rebuildPlot()
+                refreshActive()
+                redraw()
+            }
+            axesChangedRef.run = axesChanged
+            [comboMode, comboX, comboY].each { combo ->
+                combo.valueProperty().addListener({ o, a, b -> if (!state.restoring) axesChanged(true) })
+            }
+            cbLog.selectedProperty().addListener({ o, a, b -> if (!state.restoring) axesChanged(true) })
+            comboColour.valueProperty().addListener({ o, a, b ->
+                if (state.restoring) return
+                saveView()
+                recolour()
+                redraw()
+            })
+            btnResetView.setOnAction({ e ->
+                if (state.full != null) {
+                    state.view = Arrays.copyOf(state.full as double[], 4)
+                    redraw()
+                }
+            })
+
+            // ---- mouse: draw with the left button, pan with the right, zoom with the wheel
+
+            top.setOnMousePressed({ e ->
+                if (state.plot == null) return
+                if (e.getButton() == MouseButton.PRIMARY && insidePlot(e.getX(), e.getY())) {
+                    def tool = tbRect.isSelected() ? 'Rectangle' : 'Lasso'
+                    def pt = [toDX(e.getX()), toDY(e.getY())] as double[]
+                    state.drawing = [tool: tool, pts: tool == 'Rectangle' ? [pt, pt] : [pt], lastX: e.getX(), lastY: e.getY()]
+                } else if (e.getButton() != MouseButton.PRIMARY) {
+                    state.panLast = [e.getX(), e.getY()]
+                }
+            })
+            top.setOnMouseDragged({ e ->
+                def dr = state.drawing
+                if (dr != null) {
+                    def pt = [toDX(e.getX()), toDY(e.getY())] as double[]
+                    if (dr.tool == 'Rectangle') {
+                        dr.pts[1] = pt
+                    } else if (Math.hypot(e.getX() - dr.lastX, e.getY() - dr.lastY) >= 2) {
+                        dr.pts.add(pt)
+                        dr.lastX = e.getX()
+                        dr.lastY = e.getY()
+                    }
+                    drawOverlay()
+                    return
+                }
+                def last = state.panLast
+                if (last != null && state.view != null) {
+                    def v = state.view as double[]
+                    double dx = (e.getX() - last[0]) / plotW() * (v[1] - v[0])
+                    double dy = (e.getY() - last[1]) / plotH() * (v[3] - v[2])
+                    state.view = [v[0] - dx, v[1] - dx, v[2] + dy, v[3] + dy] as double[]
+                    state.panLast = [e.getX(), e.getY()]
+                    requestRedraw()
+                }
+            })
+            top.setOnMouseReleased({ e ->
+                state.panLast = null
+                def dr = state.drawing
+                if (dr == null) return
+                state.drawing = null
+                def pts = dr.pts as List<double[]>
+                List<double[]> poly
+                if (dr.tool == 'Rectangle') {
+                    double ax0 = pts[0][0], ay0 = pts[0][1], ax1 = pts[1][0], ay1 = pts[1][1]
+                    boolean big = Math.abs(toSX(ax1) - toSX(ax0)) > 3 && Math.abs(toSY(ay1) - toSY(ay0)) > 3
+                    poly = big ? [[ax0, ay0] as double[], [ax1, ay0] as double[], [ax1, ay1] as double[], [ax0, ay1] as double[]] : null
+                } else {
+                    poly = pts.size() >= 3 ? pts : null
+                }
+                def ax = state.plot?.axes
+                if (poly == null || ax == null) {
+                    drawOverlay()
+                    return
+                }
+                state.current = new CellGate(name: null, xMeas: ax.x, yMeas: ax.y, log: ax.log as boolean, points: poly)
+                refreshGateCombo(null)
+                refreshActive()
+            })
+            top.setOnScroll({ e ->
+                if (state.view == null || !insidePlot(e.getX(), e.getY()) || e.getDeltaY() == 0) return
+                def v = state.view as double[]
+                double f = e.getDeltaY() > 0 ? 1 / 1.2 : 1.2
+                double cx = toDX(e.getX()), cy = toDY(e.getY())
+                state.view = [cx - (cx - v[0]) * f, cx + (v[1] - cx) * f, cy - (cy - v[2]) * f, cy + (v[3] - cy) * f] as double[]
+                requestRedraw()
+            })
+
+            // ---- gate actions -----------------------------------------------------
+
+            btnSelect.setOnAction({ e ->
+                def members = state.members as List<PathObject>
+                if (members.isEmpty()) return
+                if (members.size() > SELECT_CONFIRM &&
+                        !Dialogs.showConfirmDialog(PANEL_TITLE, "Select ${members.size()} cells in QuPath? This can take a moment."))
+                    return
+                // Selecting cells leaves the scope alone: only annotations set it
+                hierarchy.getSelectionModel().setSelectedObjects(members, members[0])
+                labelStatus.setText("Selected ${members.size()} cells in QuPath.")
+            })
+
+            btnSave.setOnAction({ e ->
+                def g = activeGate()
+                if (g == null) return
+                if (state.active == null) {
+                    def name = Dialogs.showInputDialog(PANEL_TITLE, 'Name for this gate', "Gate ${state.gates.size() + 1}".toString())?.trim()
+                    if (name == null) return
+                    def problem = gateNameProblem(name)
+                    if (problem) {
+                        Dialogs.showErrorMessage(PANEL_TITLE, problem)
+                        return
+                    }
+                    if (state.gates.containsKey(name) &&
+                            !Dialogs.showConfirmDialog(PANEL_TITLE, "Replace the saved gate '${name}'?"))
+                        return
+                    g = g.named(name)
+                    state.gates.put(name, g)
+                    saveGates()
+                    state.current = null
+                    refreshGateCombo(name)
+                }
+                def r = writeGateMeasurements(g)
+                refreshActive()
+                def where = r.anns > 0 ? " and on ${r.anns} annotation(s)" : ' (no annotation in scope, so cell measurements only)'
+                Dialogs.showInfoNotification(PANEL_TITLE,
+                        "Gate '${g.name}': ${r.inGate} of ${r.universe} cells. Written as '${GATE_PREFIX}${g.name}' on cells${where}. Press Ctrl+S to keep it.")
+            })
+
+            btnDelete.setOnAction({ e ->
+                def name = state.active
+                if (name == null) return
+                if (!Dialogs.showConfirmDialog(PANEL_TITLE, "Delete gate '${name}' and its measurements?"))
+                    return
+                removeGateMeasurements(name)
+                int withClass = detections.count { d -> d.getPathClass() != null && PathClassTools.splitNames(d.getPathClass()).contains(name) } as int
+                if (withClass > 0 && Dialogs.showConfirmDialog(PANEL_TITLE,
+                        "${withClass} cells have '${name}' in their classification. Remove it from them too?")) {
+                    def changed = stripFromClasses(name)
+                    hierarchy.fireObjectClassificationsChangedEvent(hierarchy, changed)
+                    recolour()
+                    redraw()
+                }
+                state.gates.remove(name)
+                saveGates()
+                refreshGateCombo(null)
+                refreshActive()
+            })
+
+            btnAddClass.setOnAction({ e ->
+                def name = state.active
+                if (name == null) return
+                def members = state.members as List<PathObject>
+                // Start clean so cells that left the gate lose the name
+                def changed = new LinkedHashSet<PathObject>(stripFromClasses(name))
+                for (PathObject c : members) {
+                    def parts = c.getPathClass() == null ? [] : new ArrayList<String>(PathClassTools.splitNames(c.getPathClass()))
+                    parts.add(name)
+                    c.setPathClass(PathClass.fromCollection(parts))
+                    changed.add(c)
+                }
+                hierarchy.fireObjectClassificationsChangedEvent(hierarchy, new ArrayList<>(changed))
+                recolour()
+                refreshActive()
+                redraw()
+                Dialogs.showInfoNotification(PANEL_TITLE,
+                        "Added '${name}' to the classification of ${members.size()} cells. Other tools can now use '${name}+'. Press Ctrl+S to keep it.")
+            })
+
+            btnRemoveClass.setOnAction({ e ->
+                def name = state.active
+                if (name == null) return
+                def changed = stripFromClasses(name)
+                if (!changed.isEmpty())
+                    hierarchy.fireObjectClassificationsChangedEvent(hierarchy, changed)
+                recolour()
+                refreshActive()
+                redraw()
+                labelStatus.setText("Removed '${name}' from the classification of ${changed.size()} cells.")
+            })
+
+            btnExport.setOnAction({ e ->
+                def g = activeGate()
+                if (g == null) return
+                def m = membersOf(g)
+                def d = m.data
+                boolean[] mask = m.mask
+                def chooser = new FileChooser()
+                chooser.setTitle('Export gated cells')
+                def safe = (g.name ?: 'gate').replaceAll(/[^A-Za-z0-9_.\-]+/, '_')
+                chooser.setInitialFileName("${imageName}_${safe}_cells.csv")
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
+                def file = chooser.showSaveDialog(qupath.getStage())
+                if (file == null) return
+                String unit = calibrated ? 'um' : 'px'
+                def sb = new StringBuilder()
+                sb.append(['image', 'cell_id', "centroid_x_${unit}", "centroid_y_${unit}", 'classification', g.xMeas, g.yMeas]
+                        .collect { escCsv(it as String) }.join(',')).append('\n')
+                int rows = 0
+                for (int i = 0; i < mask.length; i++) {
+                    if (!mask[i]) continue
+                    PathObject c = d.objs[i]
+                    def roi = c.getROI()
+                    sb.append(escCsv(imageName)).append(',')
+                            .append(c.getID().toString()).append(',')
+                            .append(String.format(Locale.ROOT, '%.4f', roi.getCentroidX() * pxUm)).append(',')
+                            .append(String.format(Locale.ROOT, '%.4f', roi.getCentroidY() * pxUm)).append(',')
+                            .append(escCsv(c.getPathClass()?.toString())).append(',')
+                            .append(String.format(Locale.ROOT, '%.6f', d.rx[i] as double)).append(',')
+                            .append(String.format(Locale.ROOT, '%.6f', d.ry[i] as double)).append('\n')
+                    rows++
+                }
+                file.setText(sb.toString(), 'UTF-8')
+                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${rows} cells to ${file.getName()}")
+            })
+
+            // ---- layout -----------------------------------------------------------
+
+            def toolBox = new HBox(6, tbLasso, tbRect, btnClear)
+            def highlightBox = new HBox(8, cbHighlight, colourPicker)
+            highlightBox.setAlignment(Pos.CENTER_LEFT)
+            def side = new VBox(8,
+                    new Label('Gate'), comboGate, toolBox, labelGate,
+                    new Label('Composition'), table,
+                    highlightBox,
+                    btnSelect, btnSave, btnDelete,
+                    new Separator(), btnAddClass, btnRemoveClass,
+                    new Separator(), btnExport)
+            side.setPrefWidth(340)
+            side.setMinWidth(300)
+            VBox.setVgrow(table, Priority.ALWAYS)
+
+            def hint = new Label('Left-drag: draw a gate · Scroll: zoom · Right-drag: pan')
+            hint.setStyle('-fx-text-fill: #888;')
+            def plotBox = new VBox(4, plotPane, hint, legendPane)
+            VBox.setVgrow(plotPane, Priority.ALWAYS)
+            HBox.setHgrow(plotBox, Priority.ALWAYS)
+            def centre = new HBox(12, plotBox, side)
+            VBox.setVgrow(centre, Priority.ALWAYS)
+
+            def root = new VBox(8, scopeBar, axisBar, umapHint, new Separator(), centre, labelStatus)
+            root.setPadding(new Insets(10))
+
+            def stage = new Stage()
+            stage.setTitle(PANEL_TITLE)
+            stage.initOwner(qupath.getStage())
+            stage.setScene(new Scene(root, 1160, 820))
+            stage.setOnHidden({ e ->
+                hierarchy.getSelectionModel().removePathObjectSelectionListener(selectionListener)
+                for (def v : qupath.getViewerManager().getAllViewers()) {
+                    v.getCustomOverlayLayers().remove(overlay)
+                    v.repaintEntireImage()
+                }
+            })
+            if (present != null) present(stage, { false })
+            else stage.show()
+
+            // Scope from whatever annotations are selected now, else the whole image
+            def annsNow = hierarchy.getSelectionModel().getSelectedObjects()
+                    .findAll { it.isAnnotation() && it.getROI() != null && !it.getROI().isEmpty() }
+            state.scopeAnns = annsNow as List
+            state.scopeCells = computeScopeCells()
+            describeScope()
+            refreshGateCombo(null)
+            rebuildPlot()
+            refreshActive()
+            requestRedraw()
+        }
+    }
+}

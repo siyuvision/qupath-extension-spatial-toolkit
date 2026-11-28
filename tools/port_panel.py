@@ -201,6 +201,7 @@ def main():
         'NearestNeighbourPanel': '!btnStop.isDisabled() || btnSaveAll.isDisabled()',
         'InfiltrationPanel': 'false',
         'SpatialFiguresPanel': '!btnStopCluster.isDisabled()',
+        'PhenotypeViewerPanel': 'false',
     }[class_name]
     assert body_text.count('stage.show()') == 1
     body_text = body_text.replace('stage.show()',
@@ -307,6 +308,7 @@ def main():
     parts.append('    }')
     parts.append('}')
 
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     io.open(out_path, 'w', encoding='utf-8', newline='\n').write('\n'.join(parts) + '\n')
 
     print('ported %-34s -> %-28s [%s]'

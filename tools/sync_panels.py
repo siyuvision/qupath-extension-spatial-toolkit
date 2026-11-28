@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-一键把脚本仓库的 5 个工具同步成扩展面板。封装逐个 port_panel.py 调用。
+一键把脚本仓库的 6 个工具同步成扩展面板。封装逐个 port_panel.py 调用。
 
 脚本仓库是源头（见 BUILD.md）：改那边的 .groovy，然后跑这个。
 不要直接改 src/main/groovy/ 下的面板，会被覆盖。
@@ -23,6 +23,7 @@ TOOLS = [
     ('infiltration-analyzer/InfiltrationAnalyzer.groovy',        'InfiltrationPanel',     'infiltration/InfiltrationPanel.groovy'),
     ('cellpose-bridge/CellposeBridge.groovy',                    'CellposeBridgePanel',   'cellpose/CellposeBridgePanel.groovy'),
     ('spatial-figures/SpatialFigures.groovy',                    'SpatialFiguresPanel',   'figures/SpatialFiguresPanel.groovy'),
+    ('phenotype-viewer/PhenotypeViewer.groovy',                  'PhenotypeViewerPanel',  'viewer/PhenotypeViewerPanel.groovy'),
 ]
 
 

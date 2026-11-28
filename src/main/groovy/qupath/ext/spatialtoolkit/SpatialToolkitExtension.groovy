@@ -49,6 +49,8 @@ class SpatialToolkitExtension implements QuPathExtension {
                 { -> WorkflowWindow.show(gui, 'cellpose') } as Runnable)
         gui.installCommand("$MENU>2. Phenotype caller",
                 { -> WorkflowWindow.show(gui, 'phenotype') } as Runnable)
+        gui.installCommand("$MENU>2b. Phenotype viewer",
+                { -> WorkflowWindow.show(gui, 'viewer') } as Runnable)
         gui.installCommand("$MENU>3. Nearest neighbour explorer",
                 { -> WorkflowWindow.show(gui, 'nn') } as Runnable)
         gui.installCommand("$MENU>3b. Infiltration analyzer",
