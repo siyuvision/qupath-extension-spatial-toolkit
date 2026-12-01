@@ -78,7 +78,7 @@ class DjlSupport {
 
         def dir = nativeDir()
         if (dir == null) {
-            failure = 'DJL 还没有下载 PyTorch 原生库。QuPath 菜单 Extensions > Deep Java Library 里点 Check / Download。'
+            failure = Lang.t('DJL has not downloaded the PyTorch native library yet. Open the QuPath menu Extensions > Deep Java Library and click Check / Download.')
             ready = Boolean.FALSE
             return false
         }
@@ -93,7 +93,7 @@ class DjlSupport {
             k32.SetDllDirectoryW(new WString(dir.getAbsolutePath()))
             ready = tryEngine()
         } catch (Throwable t) {
-            failure = "无法调整 DLL 搜索路径: ${t.getMessage()}"
+            failure = Lang.t('Could not change the DLL search path: %s', t.getMessage())
             ready = Boolean.FALSE
         }
         return ready.booleanValue()
@@ -130,13 +130,13 @@ class DjlSupport {
 
     static String describe() {
         if (!ensureEngine())
-            return "引擎不可用 — ${failure}"
+            return Lang.t('Engine unavailable — %s', failure)
         try {
             def e = Engine.getEngine('PyTorch')
             int n = e.getGpuCount()
-            return n > 0 ? "PyTorch ${e.getVersion()}, GPU ${n} 个可用" : "PyTorch ${e.getVersion()}, 仅 CPU"
+            return n > 0 ? Lang.t('PyTorch %s, %s GPU(s) available', e.getVersion(), n) : Lang.t('PyTorch %s, CPU only', e.getVersion())
         } catch (Throwable t) {
-            return "引擎不可用 — ${t.getMessage()}"
+            return Lang.t('Engine unavailable — %s', t.getMessage())
         }
     }
 }

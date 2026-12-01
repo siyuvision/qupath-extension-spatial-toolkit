@@ -61,7 +61,7 @@ class SavedSpatialLayers {
             }
         } catch (Exception ex) {
             LOG.warn('Unable to restore saved Spatial Toolkit layers', ex)
-            Dialogs.showErrorNotification('Spatial Toolkit', 'Could not restore result layers: ' + ex.message)
+            Dialogs.showErrorNotification('Spatial Toolkit', Lang.t('Could not restore result layers: %s', ex.message))
         }
         viewer.repaintEntireImage()
     }
@@ -83,12 +83,12 @@ class SavedSpatialLayers {
         layers.add(layer)
         write(gui, data, layers)
         Dialogs.showInfoNotification('Spatial Toolkit',
-            'Saved result layer. Use File → Save (Ctrl+S) to persist image data. Manage visibility in Saved result layers.')
+            Lang.t('Saved result layer. Use File → Save (Ctrl+S) to persist image data. Manage visibility in Saved result layers.'))
     }
 
     static void saveNearest(QuPathGUI gui, def viewer, NearestNeighbourOverlay overlay, String source, String target) {
         if (overlay.links.isEmpty() && overlay.pointsA.isEmpty() && overlay.pointsB.isEmpty()) {
-            Dialogs.showErrorMessage('Spatial Toolkit', 'Compute a non-empty nearest-neighbour result first.'); return
+            Dialogs.showErrorMessage('Spatial Toolkit', Lang.t('Compute a non-empty nearest-neighbour result first.')); return
         }
         add(gui, viewer.imageData, snapshotNearest(viewer, overlay, source, target))
     }
@@ -111,7 +111,7 @@ class SavedSpatialLayers {
 
     static void saveInfiltration(QuPathGUI gui, def viewer, def result, String tumourName) {
         if (result?.bandGeoms == null || !result.bandGeoms.any { it != null && !it.isEmpty() }) {
-            Dialogs.showErrorMessage('Spatial Toolkit', 'Compute infiltration bands first.'); return
+            Dialogs.showErrorMessage('Spatial Toolkit', Lang.t('Compute infiltration bands first.')); return
         }
         add(gui, viewer.imageData, snapshotInfiltration(result, tumourName))
     }
@@ -132,21 +132,21 @@ class SavedSpatialLayers {
     static void showManager(QuPathGUI gui, ImageData data = null) {
         if (!Platform.isFxApplicationThread()) { Platform.runLater { showManager(gui, data) }; return }
         if (data == null) data = gui.imageData
-        if (data == null) { Dialogs.showErrorMessage('Spatial Toolkit', 'Open an image first.'); return }
+        if (data == null) { Dialogs.showErrorMessage('Spatial Toolkit', Lang.t('Open an image first.')); return }
         def box = new VBox(10)
         box.padding = new Insets(14)
-        box.children.add(new Label('Saved layers for this image. Ctrl+S saves visibility and opacity with image data.'))
+        box.children.add(new Label(Lang.t('Saved layers for this image. Ctrl+S saves visibility and opacity with image data.')))
         Closure reload
         reload = {
             while (box.children.size() > 1) box.children.remove(1)
             def layers = read(data)
-            if (layers.isEmpty()) box.children.add(new Label('No saved result layers. Save a result from either spatial analysis tool.'))
+            if (layers.isEmpty()) box.children.add(new Label(Lang.t('No saved result layers. Save a result from either spatial analysis tool.')))
             layers.each { layer ->
                 def visible = new CheckBox((String) layer.name)
                 visible.selected = layer.visible != false
                 def opacity = new Slider(0, 1, ((Number) layer.opacity).doubleValue())
                 opacity.prefWidth = 140
-                def remove = new Button('Delete')
+                def remove = new Button(Lang.t('Delete'))
                 def change = { Closure edit, boolean rebuild = true ->
                     // Read the current store to avoid overwriting a newer saved layer.
                     def current = read(data)
@@ -166,13 +166,13 @@ class SavedSpatialLayers {
                 } as javafx.beans.value.ChangeListener)
                 opacity.valueChangingProperty().addListener({ o, a, b -> if (!b) persistOpacity() } as javafx.beans.value.ChangeListener)
                 remove.onAction = { change { item, all -> all.remove(item) }; reload() }
-                box.children.add(new HBox(10, visible, new Label('Opacity'), opacity, remove))
+                box.children.add(new HBox(10, visible, new Label(Lang.t('Opacity')), opacity, remove))
             }
         }
         reload()
         def stage = new Stage()
         stage.initOwner(gui.stage)
-        stage.title = 'Saved result layers'
+        stage.title = Lang.t('Saved result layers')
         stage.scene = new Scene(new ScrollPane(box), 800, 360)
         stage.show()
     }

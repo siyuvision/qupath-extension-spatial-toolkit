@@ -44,6 +44,7 @@ import java.nio.file.Path
 import qupath.ext.instanseg.core.InstanSeg
 import qupath.ext.instanseg.core.InstanSegModel
 import qupath.ext.spatialtoolkit.DjlSupport
+import qupath.ext.spatialtoolkit.Lang
 import qupath.fx.dialogs.Dialogs
 import qupath.lib.gui.QuPathGUI
 import qupath.lib.gui.TaskRunnerFX
@@ -62,7 +63,7 @@ class InstanSegPanel {
      */
     private static final List<Map> MODELS = [
             [name   : 'fluorescence_nuclei_and_cells', version: '0.1.1',
-             label  : 'Fluorescence — nuclei and cells (多重荧光首选)',
+             label  : 'Fluorescence — nuclei and cells (best for multiplex)',
              url    : 'https://github.com/instanseg/instanseg/releases/download/instanseg_models_v0.1.1/fluorescence_nuclei_and_cells.zip'],
             [name   : 'brightfield_nuclei', version: '0.1.1',
              label  : 'Brightfield — nuclei (H&E / IHC)',
@@ -82,13 +83,13 @@ class InstanSegPanel {
         def viewer = gui.getViewer()
         def imageData = viewer?.getImageData()
         if (imageData == null) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image first.')
+            Dialogs.showErrorMessage(Lang.t(PANEL_TITLE), Lang.t('Open an image first.'))
             return
         }
 
-        // Replace a panel left open from a previous run
+        // Replace a panel left open from a previous run, in either language
         for (Window w : Window.getWindows().toList()) {
-            if (w instanceof Stage && PANEL_TITLE == ((Stage) w).getTitle())
+            if (w instanceof Stage && (PANEL_TITLE == ((Stage) w).getTitle() || Lang.ZH[PANEL_TITLE] == ((Stage) w).getTitle()))
                 ((Stage) w).close()
         }
 
@@ -102,7 +103,7 @@ class InstanSegPanel {
         boolean brightfield = imageData.isBrightfield()
 
         def comboModel = new ComboBox<String>()
-        comboModel.getItems().setAll(MODELS.collect { it.label as String })
+        comboModel.getItems().setAll(MODELS.collect { Lang.t(it.label as String) })
         comboModel.getSelectionModel().select(brightfield ? 1 : 0)
         comboModel.setMaxWidth(Double.MAX_VALUE)
 
@@ -134,22 +135,22 @@ class InstanSegPanel {
         // Left enabled and unresolved for now: loading the engine can take a
         // moment and must not block the panel from opening. A background probe
         // settles it, and the run falls back to CPU if no GPU turns up.
-        def cbGpu = new CheckBox('Use GPU')
+        def cbGpu = new CheckBox(Lang.t('Use GPU'))
         cbGpu.setSelected(true)
         cbGpu.setDisable(true)
-        def cbMeasure = new CheckBox('Measure intensities after segmenting')
+        def cbMeasure = new CheckBox(Lang.t('Measure intensities after segmenting'))
         cbMeasure.setSelected(true)
-        def cbNucleusOnly = new CheckBox('Nuclei only (不生成细胞边界)')
+        def cbNucleusOnly = new CheckBox(Lang.t('Nuclei only (no cell boundaries)'))
 
         // InstanSeg colours every cell differently by default. Colour in QuPath
         // normally means classification, so freshly segmented cells arriving in
         // fifty colours read as though they had already been phenotyped. It is
         // genuinely useful for telling touching cells apart, so it stays -- just
         // not as the default.
-        def cbRandomColors = new CheckBox('Random colour per cell (只为看清相邻细胞，不代表分类)')
+        def cbRandomColors = new CheckBox(Lang.t('Random colour per cell (only to tell neighbours apart, not a classification)'))
         cbRandomColors.setSelected(false)
 
-        def labelDevice = new Label('推理设备: 检测中…')
+        def labelDevice = new Label(Lang.t('Inference device: checking…'))
         def labelStatus = new Label('')
         labelStatus.setStyle('-fx-font-weight: bold;')
 
@@ -165,7 +166,7 @@ class InstanSegPanel {
             Platform.runLater { labelStatus.setText(msg) }
         }
 
-        def btnRun = new Button('Segment selected region')
+        def btnRun = new Button(Lang.t('Segment selected region'))
         btnRun.setMaxWidth(Double.MAX_VALUE)
 
         // Settle the engine off the UI thread. Loading the native libraries
@@ -176,12 +177,12 @@ class InstanSegPanel {
             int gpus = DjlSupport.gpuCount()
             String reason = DjlSupport.failureReason()
             Platform.runLater {
-                labelDevice.setText("推理设备: ${text}")
+                labelDevice.setText(Lang.t('Inference device: %s', text))
                 cbGpu.setDisable(gpus == 0)
                 cbGpu.setSelected(gpus > 0)
                 if (reason != null) {
-                    log.appendText("引擎不可用: ${reason}\n")
-                    log.appendText('CPU 也无法使用时，去 QuPath 菜单 Extensions > Deep Java Library 点 Check / Download。\n')
+                    log.appendText(Lang.t('Engine unavailable: %s', reason) + '\n')
+                    log.appendText(Lang.t('If CPU does not work either, open the QuPath menu Extensions > Deep Java Library and click Check / Download.') + '\n')
                 }
             }
         }
@@ -192,14 +193,14 @@ class InstanSegPanel {
         btnRun.setOnAction({ e ->
             def picked = listChannels.getSelectionModel().getSelectedIndices().toList()
             if (picked.isEmpty()) {
-                Dialogs.showErrorMessage(PANEL_TITLE, '至少选择一个通道。')
+                Dialogs.showErrorMessage(Lang.t(PANEL_TITLE), Lang.t('Select at least one channel.'))
                 return
             }
             def spec = MODELS[comboModel.getSelectionModel().getSelectedIndex()]
 
             def current = gui.getViewer()?.getImageData()
             if (current == null) {
-                Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image first.')
+                Dialogs.showErrorMessage(Lang.t(PANEL_TITLE), Lang.t('Open an image first.'))
                 return
             }
             def hierarchy = current.getHierarchy()
@@ -254,26 +255,26 @@ class InstanSegPanel {
                     }
                 }
                 try {
-                    say("Step 1/4 — 检查推理引擎")
-                    setStatus('检查 PyTorch 引擎…')
+                    say(Lang.t('Step 1/4 — Checking the inference engine'))
+                    setStatus(Lang.t('Checking the PyTorch engine…'))
                     if (!DjlSupport.ensureEngine())
                         throw new IllegalStateException(DjlSupport.failureReason())
                     say("  ${DjlSupport.describe()}")
 
-                    say("Step 2/4 — 准备模型 ${spec.name}")
-                    setStatus('检查模型…')
+                    say(Lang.t('Step 2/4 — Preparing model %s', spec.name))
+                    setStatus(Lang.t('Checking the model…'))
                     def model = InstanSegModel.fromURL(
                             spec.name as String, spec.version as String, new URL(spec.url as String))
                     long t0 = System.currentTimeMillis()
                     // First run fetches roughly 15 MB; afterwards this only verifies.
                     model.checkIfDownloaded(modelDir(), true)
-                    say("  模型就绪 (${(System.currentTimeMillis() - t0) / 1000.0} s)")
+                    say(Lang.t('  Model ready (%s s)', (System.currentTimeMillis() - t0) / 1000.0))
                     if (!model.isValid())
-                        throw new IllegalStateException('模型下载后仍然无效，请检查网络或磁盘空间。')
+                        throw new IllegalStateException(Lang.t('The model is still invalid after downloading. Check the network or disk space.'))
 
                     boolean gpu = useGpu && DjlSupport.gpuCount() > 0
-                    say("Step 3/4 — 分割 (${gpu ? 'GPU' : 'CPU'}, ${targets.size()} 个区域)")
-                    setStatus('分割中，进度见 QuPath 的进度窗口…')
+                    say(Lang.t('Step 3/4 — Segmenting (%s, %s region(s))', gpu ? 'GPU' : 'CPU', targets.size()))
+                    setStatus(Lang.t('Segmenting; progress is shown in QuPath\'s progress window…'))
 
                     def builder = InstanSeg.builder()
                             .model(model)
@@ -304,38 +305,38 @@ class InstanSegPanel {
                     // fewer cells, or none. Reporting only the count would make
                     // that look like a segmentation that simply found nothing.
                     if (failed > 0 || found == 0) {
-                        setStatus(found == 0 ? '没有检出任何对象' : "检出 ${found} 个，但有分块失败")
-                        say("Step 4/4 — 结束，但不正常")
-                        say("  分块 ${results.nTilesProcessed()} 个，其中 ${failed} 个失败，检出 ${found} 个对象")
+                        setStatus(found == 0 ? Lang.t('Nothing detected') : Lang.t('Detected %s, but some tiles failed', found))
+                        say(Lang.t('Step 4/4 — Finished, with problems'))
+                        say(Lang.t('  %s tiles, %s failed, %s objects detected', results.nTilesProcessed(), failed, found))
                         if (failed > 0) {
-                            say('  分块失败最常见的原因是显存不足，尤其是 QuPath 已经占用了显存的时候。')
-                            say("  可以：取消 Use GPU 改用 CPU（慢一些但稳），或把 tile size 从 ${tileDims} 调小。")
+                            say(Lang.t('  Failed tiles are most often out of GPU memory, especially when QuPath already uses some of it.'))
+                            say(Lang.t('  Options: untick Use GPU to run on the CPU (slower but steady), or reduce the tile size from %s.', tileDims))
                         }
                         if (found == 0 && failed == 0) {
-                            say('  模型跑完了但什么都没找到，通常是通道选错或模型不对：')
-                            say('    · 多重荧光要选 Fluorescence 模型，并且必须选上细胞核那个通道')
-                            say('    · 明场 H&E / IHC 要选 Brightfield 模型')
+                            say(Lang.t('  The model ran but found nothing; usually the channels or the model are wrong:'))
+                            say(Lang.t('    · multiplex fluorescence needs the Fluorescence model, with the nuclear channel selected'))
+                            say(Lang.t('    · brightfield H&E / IHC needs the Brightfield model'))
                         }
                     } else {
-                        setStatus("检出 ${found} 个对象，用时 ${secs} s")
-                        say('Step 4/4 — 完成')
-                        say("  分块 ${results.nTilesProcessed()} 个，全部成功")
-                        say("  检出 ${found} 个对象，用时 ${secs} s")
+                        setStatus(Lang.t('Detected %s objects in %s s', found, secs))
+                        say(Lang.t('Step 4/4 — Done'))
+                        say(Lang.t('  %s tiles, all succeeded', results.nTilesProcessed()))
+                        say(Lang.t('  Detected %s objects in %s s', found, secs))
                         if (replaced)
-                            say("  整图分割：已替换原有的 ${previous.size()} 个细胞（它们的分类和测量值随之删除）")
+                            say(Lang.t('  Whole image: replaced the %s existing cells (their classifications and measurements are gone)', previous.size()))
                         say(measure
-                                ? '已带强度测量，可以直接打开 Phenotype caller。'
-                                : '未测强度。Phenotype caller 需要强度，可用 Cellpose bridge 的 Measure existing cells 补上。')
+                                ? Lang.t('Intensities measured; the Phenotype caller can be opened next.')
+                                : Lang.t('Intensities not measured. The Phenotype caller needs them; Measure existing cells in the Cellpose bridge can add them.'))
                     }
                 } catch (Throwable ex) {
                     settle()
-                    setStatus('失败')
-                    say("错误: ${ex.getMessage() ?: ex}")
+                    setStatus(Lang.t('Failed'))
+                    say(Lang.t('Error: %s', ex.getMessage() ?: ex))
                     String s = ex.toString()
                     if (s.contains('native library') || s.contains('UnsatisfiedLink'))
-                        say('PyTorch 原生库加载失败。QuPath 菜单 Extensions > Deep Java Library 里点 Check / Download。')
+                        say(Lang.t('The PyTorch native library failed to load. Open the QuPath menu Extensions > Deep Java Library and click Check / Download.'))
                     if (s.contains('CUDA out of memory') || s.contains('cuda'))
-                        say('显存不足时可以调小 tile size，或取消 Use GPU 改用 CPU。')
+                        say(Lang.t('If GPU memory runs out, reduce the tile size or untick Use GPU to run on the CPU.'))
                 } finally {
                     Platform.runLater { btnRun.setDisable(false) }
                 }
@@ -348,29 +349,29 @@ class InstanSegPanel {
         def grid = new GridPane()
         grid.setHgap(8); grid.setVgap(6)
         int r = 0
-        grid.add(new Label('Model'), 0, r); grid.add(comboModel, 1, r++)
-        grid.add(new Label('Channels'), 0, r); grid.add(listChannels, 1, r++)
-        grid.add(new Label('Tile size'), 0, r); grid.add(spinTile, 1, r++)
-        grid.add(new Label('Threads'), 0, r); grid.add(spinThreads, 1, r++)
+        grid.add(new Label(Lang.t('Model')), 0, r); grid.add(comboModel, 1, r++)
+        grid.add(new Label(Lang.t('Channels')), 0, r); grid.add(listChannels, 1, r++)
+        grid.add(new Label(Lang.t('Tile size')), 0, r); grid.add(spinTile, 1, r++)
+        grid.add(new Label(Lang.t('Threads')), 0, r); grid.add(spinThreads, 1, r++)
         GridPane.setHgrow(comboModel, Priority.ALWAYS)
         GridPane.setHgrow(listChannels, Priority.ALWAYS)
 
         def root = new VBox(8,
                 new Label(brightfield
-                        ? '明场图像，已自动选择 Brightfield 模型。选中标注后分割；未选中则整张图。'
-                        : '选中标注后分割；未选中则处理整张图。'),
+                        ? Lang.t('Brightfield image: the Brightfield model was selected. Segments the selected annotations, or the whole image when none is selected.')
+                        : Lang.t('Segments the selected annotations, or the whole image when none is selected.')),
                 grid,
                 cbGpu, cbNucleusOnly, cbMeasure, cbRandomColors,
                 labelDevice,
                 new Separator(),
                 btnRun,
-                new HBox(8, new Label('Log'), labelStatus),
+                new HBox(8, new Label(Lang.t('Log')), labelStatus),
                 log)
         VBox.setVgrow(log, Priority.ALWAYS)
         root.setPadding(new Insets(10))
 
         def stage = new Stage()
-        stage.setTitle(PANEL_TITLE)
+        stage.setTitle(Lang.t(PANEL_TITLE))
         stage.initOwner(gui.getStage())
         stage.setScene(new Scene(root, 560, 640))
         if (present != null) present(stage, { btnRun.isDisabled() })

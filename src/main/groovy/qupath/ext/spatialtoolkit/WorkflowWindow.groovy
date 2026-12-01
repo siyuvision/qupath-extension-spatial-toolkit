@@ -36,6 +36,9 @@ class WorkflowWindow {
     private final HBox footer = new HBox(8)
     private final Label status = new Label()
     private final Map<String, Button> links = [:]
+    private final Map<Label, String> headings = [:]
+    private final Button layerButton = new Button()
+    private final ComboBox<String> languageBox = new ComboBox<String>()
     private final Timeline refresh
     private Stage panelStage
     private Closure busy = { false }
@@ -60,31 +63,47 @@ class WorkflowWindow {
         workspace.open(step)
     }
 
+    /** The language changed elsewhere (the extension menu): relabel and reload the open step. */
+    static void languageChanged(QuPathGUI gui) {
+        if (!Platform.isFxApplicationThread()) {
+            Platform.runLater { languageChanged(gui) }; return
+        }
+        WINDOWS[gui]?.applyLanguage()
+    }
+
     private WorkflowWindow(QuPathGUI gui) {
         this.gui = gui
         imageData = gui.getImageData()
         stage.initOwner(gui.getStage())
-        stage.title = 'Spatial Toolkit — Workflow'
+        stage.title = Lang.t('Spatial Toolkit — Workflow')
         navigation.padding = new Insets(14)
         navigation.prefWidth = 235
         ['1. Segmentation': ['instanseg', 'cellpose'],
          '2. Phenotyping': ['phenotype', 'viewer'],
          '3. Spatial analysis': ['nn', 'infiltration'],
          '4. Figures': ['figures']].each { heading, keys ->
-            navigation.children.add(new Label(heading))
+            def label = new Label(Lang.t(heading))
+            headings[label] = heading
+            navigation.children.add(label)
             keys.each { key ->
-                def button = new Button(TITLES[key])
+                def button = new Button(Lang.t(TITLES[key]))
                 button.maxWidth = Double.MAX_VALUE
                 button.onAction = { open(key) }
                 links[key] = button
                 navigation.children.add(button)
             }
         }
-        def layerButton = new Button('Saved result layers…')
+        layerButton.text = Lang.t('Saved result layers…')
         layerButton.onAction = { SavedSpatialLayers.showManager(gui) }
         navigation.children.addAll(new Separator(), layerButton)
         status.wrapText = true
         navigation.children.add(status)
+        // Always bilingual, so it can be found whatever the current language is
+        languageBox.items.setAll('English', '中文')
+        languageBox.value = Lang.zh() ? '中文' : 'English'
+        languageBox.maxWidth = Double.MAX_VALUE
+        languageBox.onAction = { switchLanguage(languageBox.value == '中文' ? 'zh' : 'en') }
+        navigation.children.addAll(new Separator(), new Label('Language / 语言'), languageBox)
         footer.padding = new Insets(10)
         footer.alignment = Pos.CENTER_RIGHT
         root.left = navigation
@@ -100,7 +119,7 @@ class WorkflowWindow {
         stage.onCloseRequest = { e ->
             if (busy()) {
                 e.consume()
-                Dialogs.showInfoNotification('Spatial Toolkit', 'Wait for the current task to finish or stop it before closing.')
+                Dialogs.showInfoNotification('Spatial Toolkit', Lang.t('Wait for the current task to finish or stop it before closing.'))
             }
         }
         stage.onHidden = { e ->
@@ -115,6 +134,33 @@ class WorkflowWindow {
             updateAvailability()
         } as javafx.beans.value.ChangeListener
         gui.imageDataProperty().addListener(imageListener)
+        updateAvailability()
+    }
+
+    private void switchLanguage(String value) {
+        if (value == Lang.lang()) return
+        if (busy()) {
+            languageBox.value = Lang.zh() ? '中文' : 'English'
+            Dialogs.showInfoNotification('Spatial Toolkit',
+                    Lang.t('Wait for the current task to finish or stop it before switching language.'))
+            return
+        }
+        Lang.setLang(value)
+        applyLanguage()
+    }
+
+    /** Relabel this window and rebuild the open step, which reads the language when it is built. */
+    private void applyLanguage() {
+        languageBox.value = Lang.zh() ? '中文' : 'English'
+        stage.title = Lang.t('Spatial Toolkit — Workflow')
+        headings.each { label, en -> label.text = Lang.t(en) }
+        links.each { key, button -> button.text = Lang.t(TITLES[key]) }
+        layerButton.text = Lang.t('Saved result layers…')
+        def step = current
+        if (step != null && !busy()) {
+            current = null
+            open(step)
+        }
         updateAvailability()
     }
 
@@ -150,7 +196,7 @@ class WorkflowWindow {
             disposePanel()
             imageData = gui.getImageData()
             current = null
-            root.center = new Label('Image changed. Select a workflow step for this image.')
+            root.center = new Label(Lang.t('Image changed. Select a workflow step for this image.'))
         }
         if (root.center != null) root.center.disable = !imageData.is(gui.getImageData())
         links.each { key, button ->
@@ -160,12 +206,12 @@ class WorkflowWindow {
         footer.children.each { node ->
             if (node instanceof Button) node.disable = running || !allowed((String) node.userData)
         }
-        status.text = running ? 'Task running…' :
-            'Segment cells → apply classifications → choose either spatial analysis.\nSave result layers before switching tools. Panels reload current image data on entry.'
+        status.text = running ? Lang.t('Task running…') :
+            Lang.t('Segment cells → apply classifications → choose either spatial analysis.\nSave result layers before switching tools. Panels reload current image data on entry.')
     }
 
     private void addNext(String key, String label) {
-        def button = new Button(label)
+        def button = new Button(Lang.t(label))
         button.userData = key
         button.onAction = { open(key) }
         footer.children.add(button)
@@ -202,7 +248,7 @@ class WorkflowWindow {
             addNext('nn', '← Nearest neighbour')
             addNext('infiltration', '← Infiltration')
         }
-        root.center = new Label('Opening ' + TITLES[key] + '…')
+        root.center = new Label(Lang.t('Opening %s…', Lang.t(TITLES[key])))
         def present = { Stage source, Closure running ->
             if (request != generation || !stage.showing) {
                 source.onHidden?.handle(new WindowEvent(source, WindowEvent.WINDOW_HIDDEN))
@@ -232,12 +278,12 @@ class WorkflowWindow {
                 case 'figures': SpatialFiguresPanel.show(gui, present); break
             }
         } catch (Exception ex) {
-            root.center = new Label('Could not open ' + TITLES[key] + ': ' + ex.message)
+            root.center = new Label(Lang.t('Could not open %s: %s', Lang.t(TITLES[key]), ex.message))
             Dialogs.showErrorMessage('Spatial Toolkit', ex)
         }
         Platform.runLater {
             if (request == generation && panelStage == null)
-                root.center = new Label('This tool could not open. Check its message and select another workflow step.')
+                root.center = new Label(Lang.t('This tool could not open. Check its message and select another workflow step.'))
         }
         updateAvailability()
     }
