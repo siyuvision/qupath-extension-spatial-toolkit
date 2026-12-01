@@ -65,6 +65,132 @@ import static qupath.lib.gui.scripting.QPEx.getQuPath
 import qupath.lib.gui.QuPathGUI
 
 
+// ---------------------------------------------------------------------------
+// Language: English or Chinese. One preference shared by every tool in this
+// toolkit and by the extension, so switching it in one place switches all.
+//
+// Duplicated verbatim in each script (canonical copy: tools/i18n/I18n.groovy);
+// tools/check_i18n.py fails if a copy drifts.
+// ---------------------------------------------------------------------------
+
+class I18n {
+
+    static final String NODE = 'qupath/spatial-toolkit'
+    static final String KEY = 'language'
+
+    /**
+     * 'zh' or 'en'. Not set yet: Chinese when the operating system's language
+     * is Chinese. Read from user.language, which the JVM takes from the system
+     * at start-up; QuPath may change the default Locale for number formatting.
+     */
+    static String lang() {
+        String v = null
+        try {
+            v = java.util.prefs.Preferences.userRoot().node(NODE).get(KEY, null)
+        } catch (Throwable ignored) {
+        }
+        if (v == 'zh' || v == 'en')
+            return v
+        String sys = System.getProperty('user.language') ?: Locale.getDefault().getLanguage()
+        return sys == 'zh' ? 'zh' : 'en'
+    }
+
+    static void setLang(String v) {
+        java.util.prefs.Preferences.userRoot().node(NODE).put(KEY, v == 'zh' ? 'zh' : 'en')
+    }
+
+    static boolean zh() {
+        return lang() == 'zh'
+    }
+
+    /**
+     * The text to show for an English source string: its Chinese entry when the
+     * language is Chinese, otherwise the English itself. A missing entry falls
+     * back to English, so an untranslated string is never an error. Arguments
+     * fill %s placeholders after translation; with arguments, a literal percent
+     * sign must be written %%.
+     */
+    static String t(Map<String, String> table, String en, Object... args) {
+        String s = en
+        if (table != null && zh() && table.get(en) != null)
+            s = table.get(en)
+        if (args == null || args.length == 0)
+            return s
+        return String.format(Locale.ROOT, s, args)
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Chinese text, keyed by the English source string it replaces.
+// ---------------------------------------------------------------------------
+
+class Zh {
+    static final Map<String, String> M = [
+        'Nearest neighbour explorer': '最近邻分析',
+        'Nearest B to each A': '每个 A 的最近 B',
+        'Nearest A to each B': '每个 B 的最近 A',
+        'Mutual nearest neighbours': '互为最近邻',
+        'Whole image': '整张图',
+        'Current view': '当前视野',
+        'Selected annotation': '选中的标注',
+        'Click a marker to cycle:  ✓ positive  →  – negative  →  blank (any)': '点击 marker 循环切换：✓ 阳性 → – 阴性 → 空白（不限）',
+        'Phenotype %s': '表型 %s',
+        '+  Add phenotype': '+  添加表型',
+        '(nothing selected)': '（未选择）',
+        'Phenotype %s duplicates an earlier row and was skipped.': '表型 %s 与前面的行重复，已跳过。',
+        'Phenotype %s has nothing selected.': '表型 %s 没有选择任何 marker。',
+        'Open an image before running this script.': '运行此脚本前请先打开一张图像。',
+        'No detections found. Run cell detection and classification first.': '未找到检测对象。请先运行细胞检测和分类。',
+        'Enter a phenotype for both boxes, e.g. CD8+ and CD68+': '请为两个框都输入表型，例如 CD8+ 和 CD68+',
+        'No cells matched (%s: %s, %s: %s)': '没有匹配的细胞（%s：%s，%s：%s）',
+        'px (uncalibrated!)': 'px（未校准！）',
+        '%s × %s cells, no links within the distance limit': '%s × %s 个细胞，最大距离内没有连线',
+        '%s: %s   %s: %s   links: %s   median %.1f %s': '%s：%s   %s：%s   连线：%s   中位数 %.1f %s',
+        'Select an annotation first, or choose a different save area.': '请先选择一个标注，或选择其他保存范围。',
+        'First phenotype:': '第一个表型：',
+        'Second phenotype:': '第二个表型：',
+        'Show links': '显示连线',
+        'Save data with image': '同时保存数据',
+        'Previous image': '上一张图像',
+        'Next image': '下一张图像',
+        'Compute': '计算',
+        'Stop': '停止',
+        'Selected annotation only': '仅限选中的标注',
+        'Inputs changed — press Compute.': '输入已更改，请点击“计算”。',
+        'No image open.': '未打开图像。',
+        'Select markers for both phenotypes. They must not be identical.': '请为两个表型选择 marker，两者不能相同。',
+        'Select an annotation first, or untick "Selected annotation only".': '请先选择一个标注，或取消勾选“仅限选中的标注”。',
+        'Computing…': '计算中…',
+        'Stopped.': '已停止。',
+        'Compute failed: %s': '计算失败：%s',
+        'Write distances as measurements': '将距离写为测量值',
+        'Wrote %s distance measurements. See Measure → Show measurement maps.': '已写入 %s 个距离测量值。可在 Measure → Show measurement maps 中查看。',
+        'Choose an output folder': '选择输出文件夹',
+        'Save image': '保存图像',
+        'Saved to %s': '已保存到 %s',
+        'Save all': '全部保存',
+        'Save all will open, compute and export every image in the project (%s images), one after another.': '“全部保存”会依次打开项目中的每张图像（共 %s 张），逐一计算并导出。',
+        'Each image must already have its cells segmented and classified — any image without them will export an empty result.': '每张图像都必须已完成细胞分割和分类，否则导出的结果为空。',
+        'This can take a while. Continue?': '这可能需要一段时间。是否继续？',
+        'Choose an output folder for all fields': '为所有视野选择输出文件夹',
+        'Saved %s fields to %s': '已将 %s 个视野保存到 %s',
+        'Colour 1:': '颜色 1：',
+        'Colour 2:': '颜色 2：',
+        'Link colour:': '连线颜色：',
+        'Available markers: %s': '可用 marker：%s',
+        '(none)': '（无）',
+        'Field:': '视野：',
+        'Show nearest as:': '最近邻方向：',
+        'Max distance (µm):': '最大距离（µm）：',
+        'Dot size:': '点大小：',
+        'Line width:': '线宽：',
+        'Save area:': '保存范围：',
+        'Press Compute to draw links. Max distance 0 means no limit.': '点击“计算”绘制连线。最大距离为 0 表示不限。',
+    ]
+}
+
+
 
 // ---------------------------------------------------------------------------
 // Overlay: draws the dots and links. Coordinates are full-resolution image
@@ -554,7 +680,7 @@ class PhenotypeSelector {
         this.fixedLabels = fixedLabels
 
         def legend = new javafx.scene.control.Label(
-                'Click a marker to cycle:  ✓ positive  →  – negative  →  blank (any)')
+                I18n.t(Zh.M, 'Click a marker to cycle:  ✓ positive  →  – negative  →  blank (any)'))
         legend.setStyle('-fx-font-size: 10px; -fx-text-fill: #666;')
         warning.setStyle('-fx-font-size: 11px; -fx-text-fill: #c0392b;')
         warning.setWrapText(true)
@@ -563,7 +689,7 @@ class PhenotypeSelector {
         node.getChildren().add(rowsBox)
 
         if (allowAdd) {
-            def btnAdd = new javafx.scene.control.Button('+  Add phenotype')
+            def btnAdd = new javafx.scene.control.Button(I18n.t(Zh.M, '+  Add phenotype'))
             btnAdd.setOnAction({ e -> addRow(null); fireChange() })
             def box = new javafx.scene.layout.HBox(6, btnAdd)
             box.setAlignment(javafx.geometry.Pos.CENTER_LEFT)
@@ -630,8 +756,8 @@ class PhenotypeSelector {
 
     private void relabel() {
         rows.eachWithIndex { r, i ->
-            r.name.setText(allowAdd ? "Phenotype ${i + 1}" :
-                    (i < fixedLabels.size() ? fixedLabels[i] : "Phenotype ${i + 1}"))
+            r.name.setText(allowAdd ? I18n.t(Zh.M, 'Phenotype %s', i + 1) :
+                    (i < fixedLabels.size() ? fixedLabels[i] : I18n.t(Zh.M, 'Phenotype %s', i + 1)))
         }
     }
 
@@ -657,7 +783,7 @@ class PhenotypeSelector {
         def empties = []
         rows.eachWithIndex { r, i ->
             def e = exprOf(r)
-            r.expr.setText(e.isEmpty() ? '(nothing selected)' : e)
+            r.expr.setText(e.isEmpty() ? I18n.t(Zh.M, '(nothing selected)') : e)
             if (e.isEmpty()) {
                 empties.add(i + 1)
                 r.container.setStyle('')
@@ -673,9 +799,9 @@ class PhenotypeSelector {
         }
         def msgs = []
         if (!dupes.isEmpty())
-            msgs.add("Phenotype ${dupes.join(', ')} duplicates an earlier row and was skipped.")
+            msgs.add(I18n.t(Zh.M, 'Phenotype %s duplicates an earlier row and was skipped.', dupes.join(', ')))
         if (!empties.isEmpty() && empties.size() < rows.size())
-            msgs.add("Phenotype ${empties.join(', ')} has nothing selected.")
+            msgs.add(I18n.t(Zh.M, 'Phenotype %s has nothing selected.', empties.join(', ')))
         warning.setText(msgs.join('  '))
         return out
     }
@@ -697,14 +823,17 @@ class NearestNeighbourPanel {
         // Entry point checks
         // ---------------------------------------------------------------------------
 
+        // Text shown to the user: Chinese from Zh.M when the language is Chinese.
+        def tr = { String en, Object... args -> I18n.t(Zh.M, en, args) }
+
         def qupath = gui
         def viewer = getCurrentViewer()
         if (viewer == null || viewer.getImageData() == null) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image before running this script.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Open an image before running this script.'))
             return
         }
         if (viewer.getHierarchy().getDetectionObjects().isEmpty()) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'No detections found. Run cell detection and classification first.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('No detections found. Run cell detection and classification first.'))
             return
         }
 
@@ -880,7 +1009,7 @@ class NearestNeighbourPanel {
             def termsA = Pheno.parseExpression(exprTextA)
             def termsB = Pheno.parseExpression(exprTextB)
             if (termsA == null || termsB == null)
-                return [status: 'Enter a phenotype for both boxes, e.g. CD8+ and CD68+']
+                return [status: tr('Enter a phenotype for both boxes, e.g. CD8+ and CD68+')]
 
             def markerIndex = (Map) snap.markerIndex
             long[] mA = exprToMask(termsA, markerIndex)
@@ -909,7 +1038,7 @@ class NearestNeighbourPanel {
 
             boolean calibrated = (boolean) snap.calibrated
             if (cA == 0 || cB == 0) {
-                return [status  : "No cells matched (${exprTextA}: ${cA}, ${exprTextB}: ${cB})".toString(),
+                return [status  : tr('No cells matched (%s: %s, %s: %s)', exprTextA, cA, exprTextB, cB),
                         pairs   : [], links: [], ptsA: [], ptsB: [], heat: [], heatMin: 0d, heatMax: 1d,
                         countA: cA, countB: cB, exprSource: exprTextA, exprTarget: exprTextB]
             }
@@ -992,14 +1121,14 @@ class NearestNeighbourPanel {
 
             // Status line
             def dists = pairs.collect { (double) it[2] }.findAll { !Double.isNaN(it) }.sort()
-            def unit = calibrated ? 'µm' : 'px (uncalibrated!)'
+            def unit = calibrated ? 'µm' : tr('px (uncalibrated!)')
             String status
             if (dists.isEmpty()) {
-                status = "${cA} × ${cB} cells, no links within the distance limit".toString()
+                status = tr('%s × %s cells, no links within the distance limit', cA, cB)
             } else {
                 def median = dists.size() % 2 == 1 ? dists[(int) (dists.size() / 2)]
                         : (dists[(int) (dists.size() / 2) - 1] + dists[(int) (dists.size() / 2)]) / 2.0
-                status = String.format('%s: %d   %s: %d   links: %d   median %.1f %s',
+                status = tr('%s: %s   %s: %s   links: %s   median %.1f %s',
                         exprTextA, cA, exprTextB, cB, pairs.size(), median, unit)
             }
 
@@ -1050,7 +1179,7 @@ class NearestNeighbourPanel {
             if (mode == REGION_ANNOTATION) {
                 def sel = v.getHierarchy().getSelectionModel().getSelectedObject()
                 if (sel == null || !sel.isAnnotation() || sel.getROI() == null)
-                    throw new IllegalStateException('Select an annotation first, or choose a different save area.')
+                    throw new IllegalStateException(tr('Select an annotation first, or choose a different save area.'))
                 def roi = sel.getROI()
                 int x = (int) Math.max(0, Math.floor(roi.getBoundsX()))
                 int y = (int) Math.max(0, Math.floor(roi.getBoundsY()))
@@ -1111,7 +1240,7 @@ class NearestNeighbourPanel {
             // Close a panel left over from a previous run and drop its overlay, so
             // running the script twice does not stack two layers of lines.
             for (Window w : new ArrayList<Window>(Window.getWindows())) {
-                if (w instanceof Stage && PANEL_TITLE == ((Stage) w).getTitle())
+                if (w instanceof Stage && (PANEL_TITLE == ((Stage) w).getTitle() || tr(PANEL_TITLE) == ((Stage) w).getTitle()))
                     ((Stage) w).close()
             }
             for (def v : qupath.getViewerManager().getAllViewers()) {
@@ -1126,7 +1255,7 @@ class NearestNeighbourPanel {
             def markers = Pheno.collectMarkers(activeViewer.getHierarchy().getDetectionObjects())
             // Exactly two phenotypes: this tool is inherently pairwise, so the selector
             // is fixed at two rows and offers no add button.
-            def selector = new PhenotypeSelector(markers, false, ['First phenotype:', 'Second phenotype:'])
+            def selector = new PhenotypeSelector(markers, false, [tr('First phenotype:'), tr('Second phenotype:')])
             // Sensible defaults for a typical immune/tumour panel
             selector.addRow(markers.find { it.equalsIgnoreCase('CD8') } ?: (markers ? markers[0] : null))
             selector.addRow(markers.find { it.equalsIgnoreCase('CD68') } ?: (markers.size() > 1 ? markers[1] : null))
@@ -1137,6 +1266,8 @@ class NearestNeighbourPanel {
 
             def comboDirection = new ComboBox<String>()
             comboDirection.getItems().setAll(DIR_A_TO_B, DIR_B_TO_A, DIR_MUTUAL)
+            // Items stay English (compared in computeResult); only the display is translated.
+            comboDirection.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
             comboDirection.getSelectionModel().selectFirst()
             comboDirection.setMaxWidth(Double.MAX_VALUE)
 
@@ -1157,13 +1288,15 @@ class NearestNeighbourPanel {
             spinnerMax.setEditable(true)
             spinnerMax.setPrefWidth(110)
 
-            def cbLinks = new CheckBox('Show links')
+            def cbLinks = new CheckBox(tr('Show links'))
             cbLinks.setSelected(true)
 
-            def cbSaveData = new CheckBox('Save data with image')
+            def cbSaveData = new CheckBox(tr('Save data with image'))
 
             def comboRegion = new ComboBox<String>()
             comboRegion.getItems().setAll(REGION_WHOLE, REGION_VIEW, REGION_ANNOTATION)
+            // Items stay English (compared in regionFor); only the display is translated.
+            comboRegion.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
             comboRegion.getSelectionModel().selectFirst()
 
             def labelStatus = new Label('')
@@ -1189,17 +1322,17 @@ class NearestNeighbourPanel {
             btnNext.setMinWidth(38)
             btnPrev.setStyle('-fx-font-size: 13px;')
             btnNext.setStyle('-fx-font-size: 13px;')
-            btnPrev.setTooltip(new javafx.scene.control.Tooltip('Previous image'))
-            btnNext.setTooltip(new javafx.scene.control.Tooltip('Next image'))
+            btnPrev.setTooltip(new javafx.scene.control.Tooltip(tr('Previous image')))
+            btnNext.setTooltip(new javafx.scene.control.Tooltip(tr('Next image')))
             btnPrev.setDisable(entries.size() < 2)
             btnNext.setDisable(entries.size() < 2)
             comboField.setDisable(entries.isEmpty())
 
-            def btnCompute = new Button('Compute')
+            def btnCompute = new Button(tr('Compute'))
             btnCompute.setMaxWidth(Double.MAX_VALUE)
-            def btnStop = new Button('Stop')
+            def btnStop = new Button(tr('Stop'))
             btnStop.setDisable(true)
-            def cbAnnotOnly = new CheckBox('Selected annotation only')
+            def cbAnnotOnly = new CheckBox(tr('Selected annotation only'))
             cbAnnotOnly.setSelected(true)
 
             // ---- compute + style wiring ----------------------------------------
@@ -1239,7 +1372,7 @@ class NearestNeighbourPanel {
             def markStale = {
                 if (!btnStop.isDisable())
                     return   // a run is in flight; leave its status alone
-                labelStatus.setText('Inputs changed — press Compute.')
+                labelStatus.setText(tr('Inputs changed — press Compute.'))
             }
 
             // Compute the result off the FX thread. Building the snapshot touches the
@@ -1248,12 +1381,12 @@ class NearestNeighbourPanel {
                 def v = getCurrentViewer()
                 def imageData = v?.getImageData()
                 if (imageData == null) {
-                    labelStatus.setText('No image open.')
+                    labelStatus.setText(tr('No image open.'))
                     return
                 }
                 def exprs = selector.expressions()
                 if (exprs.size() < 2) {
-                    labelStatus.setText('Select markers for both phenotypes. They must not be identical.')
+                    labelStatus.setText(tr('Select markers for both phenotypes. They must not be identical.'))
                     return
                 }
 
@@ -1263,7 +1396,7 @@ class NearestNeighbourPanel {
                     def sel = imageData.getHierarchy().getSelectionModel().getSelectedObjects()
                             .findAll { it != null && it.isAnnotation() && it.getROI() != null }
                     if (!sel) {
-                        labelStatus.setText('Select an annotation first, or untick "Selected annotation only".')
+                        labelStatus.setText(tr('Select an annotation first, or untick "Selected annotation only".'))
                         return
                     }
                     clipRois = sel.collect { it.getROI() }
@@ -1276,7 +1409,7 @@ class NearestNeighbourPanel {
                 int gen = state.jobGen as int
 
                 setBusy(true)
-                labelStatus.setText('Computing…')
+                labelStatus.setText(tr('Computing…'))
                 applyStyle()
 
                 if (state.snap == null || !state.snap.imageData.is(imageData) || state.snap.clip != clipRois)
@@ -1302,9 +1435,9 @@ class NearestNeighbourPanel {
                         if (gen != (state.jobGen as int))
                             return   // superseded by a newer run or a stop
                         setBusy(false)
-                        if (cancelled.get()) { labelStatus.setText('Stopped.'); return }
+                        if (cancelled.get()) { labelStatus.setText(tr('Stopped.')); return }
                         if (e != null) {
-                            labelStatus.setText('Compute failed: ' + e.getClass().getSimpleName())
+                            labelStatus.setText(tr('Compute failed: %s', e.getClass().getSimpleName()))
                             return
                         }
                         overlay.links = r.links ?: []
@@ -1332,7 +1465,7 @@ class NearestNeighbourPanel {
                 state.worker?.interrupt()
                 state.jobGen = (state.jobGen as int) + 1
                 setBusy(false)
-                labelStatus.setText('Stopped.')
+                labelStatus.setText(tr('Stopped.'))
             }
 
             // Synchronous compute for batch export, where each field must finish before
@@ -1404,12 +1537,12 @@ class NearestNeighbourPanel {
 
             // ---- buttons --------------------------------------------------------
 
-            def btnMeasure = new Button('Write distances as measurements')
+            def btnMeasure = new Button(tr('Write distances as measurements'))
             btnMeasure.setMaxWidth(Double.MAX_VALUE)
             btnMeasure.setOnAction({ e ->
                 int n = writeMeasurements()
-                Dialogs.showInfoNotification(PANEL_TITLE,
-                        "Wrote ${n} distance measurements. See Measure → Show measurement maps.")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                        tr('Wrote %s distance measurements. See Measure → Show measurement maps.', n))
             })
 
             def chooseDir = { String title ->
@@ -1418,9 +1551,9 @@ class NearestNeighbourPanel {
                 return chooser.showDialog(qupath.getStage())
             }
 
-            def btnSaveImage = new Button('Save image')
+            def btnSaveImage = new Button(tr('Save image'))
             btnSaveImage.setOnAction({ e ->
-                def dir = chooseDir('Choose an output folder')
+                def dir = chooseDir(tr('Choose an output folder'))
                 if (dir == null)
                     return
                 try {
@@ -1429,23 +1562,23 @@ class NearestNeighbourPanel {
                     writeRendered(new File(dir, base + '.png'), comboRegion.getValue())
                     if (cbSaveData.isSelected())
                         writeCsv(new File(dir, base + '.csv'))
-                    Dialogs.showInfoNotification(PANEL_TITLE, "Saved to ${dir.getName()}")
+                    Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Saved to %s', dir.getName()))
                 } catch (Exception ex) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, ex)
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), ex)
                 }
             })
 
-            def btnSaveAll = new Button('Save all')
+            def btnSaveAll = new Button(tr('Save all'))
             btnSaveAll.setDisable(entries.isEmpty())
             btnSaveAll.setOnAction({ e ->
-                if (!Dialogs.showConfirmDialog(PANEL_TITLE,
-                        "Save all will open, compute and export every image in the project " +
-                        "(${entries.size()} images), one after another.\n\n" +
-                        "Each image must already have its cells segmented and classified — " +
-                        "any image without them will export an empty result.\n\n" +
-                        "This can take a while. Continue?"))
+                if (!Dialogs.showConfirmDialog(tr(PANEL_TITLE),
+                        tr('Save all will open, compute and export every image in the project (%s images), one after another.', entries.size()) +
+                        '\n\n' +
+                        tr('Each image must already have its cells segmented and classified — any image without them will export an empty result.') +
+                        '\n\n' +
+                        tr('This can take a while. Continue?')))
                     return
-                def dir = chooseDir('Choose an output folder for all fields')
+                def dir = chooseDir(tr('Choose an output folder for all fields'))
                 if (dir == null)
                     return
                 btnSaveAll.setDisable(true)
@@ -1480,10 +1613,10 @@ class NearestNeighbourPanel {
                             latch2.await()
                         }
                         Platform.runLater {
-                            Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${entries.size()} fields to ${dir.getName()}")
+                            Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Saved %s fields to %s', entries.size(), dir.getName()))
                         }
                     } catch (Exception ex) {
-                        Platform.runLater { Dialogs.showErrorMessage(PANEL_TITLE, ex) }
+                        Platform.runLater { Dialogs.showErrorMessage(tr(PANEL_TITLE), ex) }
                     } finally {
                         Platform.runLater { btnSaveAll.setDisable(false) }
                     }
@@ -1504,8 +1637,8 @@ class NearestNeighbourPanel {
             def gridPhenotype = new GridPane()
             gridPhenotype.setHgap(8)
             gridPhenotype.setVgap(6)
-            gridPhenotype.addRow(0, new Label('Colour 1:'), colorA, new Label('Colour 2:'), colorB)
-            gridPhenotype.addRow(1, new Label('Link colour:'), colorLink, cbLinks)
+            gridPhenotype.addRow(0, new Label(tr('Colour 1:')), colorA, new Label(tr('Colour 2:')), colorB)
+            gridPhenotype.addRow(1, new Label(tr('Link colour:')), colorLink, cbLinks)
 
             def fieldBox = new HBox(6, btnPrev, comboField, btnNext)
             fieldBox.setAlignment(Pos.CENTER_LEFT)
@@ -1521,50 +1654,50 @@ class NearestNeighbourPanel {
             def root = new VBox(10)
             root.setPadding(new Insets(12))
             root.getChildren().addAll(
-                    new Label('Available markers: ' + (markers.isEmpty() ? '(none)' : markers.join(', '))),
+                    new Label(tr('Available markers: %s', markers.isEmpty() ? tr('(none)') : markers.join(', '))),
                     selector.node,
                     gridPhenotype,
                     new Separator(),
-                    labelled('Field:', fieldBox),
+                    labelled(tr('Field:'), fieldBox),
                     new Separator(),
-                    labelled('Show nearest as:', comboDirection),
-                    labelled('Max distance (µm):', spinnerMax),
+                    labelled(tr('Show nearest as:'), comboDirection),
+                    labelled(tr('Max distance (µm):'), spinnerMax),
                     computeBox,
                     new Separator(),
-                    labelled('Dot size:', sliderDot),
-                    labelled('Line width:', sliderLine),
+                    labelled(tr('Dot size:'), sliderDot),
+                    labelled(tr('Line width:'), sliderLine),
                     new Separator(),
                     btnMeasure,
-                    labelled('Save area:', comboRegion),
+                    labelled(tr('Save area:'), comboRegion),
                     saveBox,
                     new Separator(),
                     labelStatus
             )
 
             // A saved result is a single independently managed layer, not N annotations.
-            def cbLivePreview = new CheckBox('Show live preview')
+            def cbLivePreview = new CheckBox(qupath.ext.spatialtoolkit.Lang.t('Show live preview'))
             cbLivePreview.setSelected(true)
             cbLivePreview.selectedProperty().addListener({ o, a, b ->
                 overlay.setOpacity(b ? 1d : 0d)
                 activeViewer.repaintEntireImage()
             })
-            def btnSaveLayer = new Button('Save result layer')
+            def btnSaveLayer = new Button(qupath.ext.spatialtoolkit.Lang.t('Save result layer'))
             btnSaveLayer.disableProperty().bind(btnCompute.disableProperty())
             btnSaveLayer.setOnAction({ e ->
                 if (state.snap == null || !state.snap.imageData.is(activeViewer.getImageData())) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Compute a result for this image first.')
+                    Dialogs.showErrorMessage(qupath.ext.spatialtoolkit.Lang.t(PANEL_TITLE), qupath.ext.spatialtoolkit.Lang.t('Compute a result for this image first.'))
                     return
                 }
                 qupath.ext.spatialtoolkit.SavedSpatialLayers.saveNearest(gui, activeViewer, overlay,
                         (String) state.exprSource, (String) state.exprTarget)
                 if (!overlay.pointsA.isEmpty() || !overlay.pointsB.isEmpty()) cbLivePreview.setSelected(false)
             })
-            def btnLayers = new Button('Saved result layers…')
+            def btnLayers = new Button(qupath.ext.spatialtoolkit.Lang.t('Saved result layers…'))
             btnLayers.setOnAction({ e -> qupath.ext.spatialtoolkit.SavedSpatialLayers.showManager(gui) })
             root.getChildren().add(new HBox(8, btnSaveLayer, cbLivePreview, btnLayers))
 
             def stage = new Stage()
-            stage.setTitle(PANEL_TITLE)
+            stage.setTitle(tr(PANEL_TITLE))
             stage.initOwner(qupath.getStage())
             stage.setScene(new Scene(root, 680, 680))
             stage.setOnHidden({ e ->
@@ -1581,7 +1714,7 @@ class NearestNeighbourPanel {
             // Do not compute on open — the button is the whole point. Just attach the
             // (empty) overlay with the current style and prompt for Compute.
             applyStyle()
-            labelStatus.setText('Press Compute to draw links. Max distance 0 means no limit.')
+            labelStatus.setText(tr('Press Compute to draw links. Max distance 0 means no limit.'))
         }
     }
 }

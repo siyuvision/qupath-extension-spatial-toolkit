@@ -72,6 +72,151 @@ import qupath.lib.gui.QuPathGUI
 
 
 // ---------------------------------------------------------------------------
+// Language: English or Chinese. One preference shared by every tool in this
+// toolkit and by the extension, so switching it in one place switches all.
+//
+// Duplicated verbatim in each script (canonical copy: tools/i18n/I18n.groovy);
+// tools/check_i18n.py fails if a copy drifts.
+// ---------------------------------------------------------------------------
+
+class I18n {
+
+    static final String NODE = 'qupath/spatial-toolkit'
+    static final String KEY = 'language'
+
+    /**
+     * 'zh' or 'en'. Not set yet: Chinese when the operating system's language
+     * is Chinese. Read from user.language, which the JVM takes from the system
+     * at start-up; QuPath may change the default Locale for number formatting.
+     */
+    static String lang() {
+        String v = null
+        try {
+            v = java.util.prefs.Preferences.userRoot().node(NODE).get(KEY, null)
+        } catch (Throwable ignored) {
+        }
+        if (v == 'zh' || v == 'en')
+            return v
+        String sys = System.getProperty('user.language') ?: Locale.getDefault().getLanguage()
+        return sys == 'zh' ? 'zh' : 'en'
+    }
+
+    static void setLang(String v) {
+        java.util.prefs.Preferences.userRoot().node(NODE).put(KEY, v == 'zh' ? 'zh' : 'en')
+    }
+
+    static boolean zh() {
+        return lang() == 'zh'
+    }
+
+    /**
+     * The text to show for an English source string: its Chinese entry when the
+     * language is Chinese, otherwise the English itself. A missing entry falls
+     * back to English, so an untranslated string is never an error. Arguments
+     * fill %s placeholders after translation; with arguments, a literal percent
+     * sign must be written %%.
+     */
+    static String t(Map<String, String> table, String en, Object... args) {
+        String s = en
+        if (table != null && zh() && table.get(en) != null)
+            s = table.get(en)
+        if (args == null || args.length == 0)
+            return s
+        return String.format(Locale.ROOT, s, args)
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Chinese text, keyed by the English shown in the English interface
+// ---------------------------------------------------------------------------
+
+class Zh {
+    static final Map<String, String> M = [
+        'Phenotype viewer': '表型查看器',
+        'Open an image before running this script.': '请先打开一张图像，再运行此脚本。',
+        'No cells found. Segment cells first.': '未找到细胞。请先做细胞分割。',
+        'The cells carry no marker intensities.\n\nMeasure intensities when segmenting (InstanSeg / Cellpose Bridge),\nor run Spatial Figures → Cluster with UMAP to plot UMAP instead.': '细胞上没有 marker 强度测量值。\n\n请在分割时测量强度（InstanSeg / Cellpose 桥接），\n或在空间作图中运行聚类并勾选 UMAP，改为绘制 UMAP。',
+        'cluster #%s': '聚类 #%s',
+        'cluster %s': '聚类 %s',
+        'Enter a name.': '请输入名称。',
+        'A gate name cannot contain ":" or control characters.': '门名称不能包含 ":" 或控制字符。',
+        '\'%s\' is reserved.': '“%s”是保留名称。',
+        '\'%s\' is a marker. Pick a name that is not a marker or channel.': '“%s”是 marker 名。请换一个不与 marker 或通道重名的名称。',
+        'Cells already carry a class called \'%s\'. Pick another name.': '细胞已有名为“%s”的分类。请换一个名称。',
+        'Follow selection': '跟随选择',
+        'Selecting annotations in QuPath sets the scope. Selecting cells does not change it.': '在 QuPath 中选中标注即设定范围；选中细胞不会改变范围。',
+        'Refresh from selection': '按当前选择刷新',
+        'Whole image': '整张图',
+        'Scope: whole image (%s cells)': '范围：整张图（%s 个细胞）',
+        'Annotation': '标注',
+        'Scope: %s — %s cells': '范围：%s — %s 个细胞',
+        'No annotation is selected. Use "Whole image" to plot every cell.': '未选中标注。点“整张图”可绘制所有细胞。',
+        'Markers': 'marker 强度',
+        'UMAP': 'UMAP',
+        'Log scale': '对数坐标',
+        'Classification': '分类',
+        'Cluster': '聚类',
+        'None': '无',
+        'Reset zoom': '重置缩放',
+        '  (log scale)': '  （对数坐标）',
+        'UMAP: run Spatial figures → Cluster with UMAP and "Write cluster and UMAP to measurements" ticked.': 'UMAP：请在空间作图中运行聚类，并勾选 UMAP 和“将聚类和 UMAP 写入测量值”。',
+        'Plot:': '绘图：',
+        'Colour by:': '着色依据：',
+        'Choose markers to plot.': '请选择要绘制的 marker。',
+        'no cluster': '无聚类',
+        'Unclassified': '未分类',
+        '… %s more': '… 另有 %s 项',
+        '%s cells plotted': '已绘制 %s 个细胞',
+        ', %s left out for a missing value': '，%s 个因缺少数值未纳入',
+        '. Showing a sample of about %s; gates always count every cell.': '。仅显示约 %s 个的抽样；门始终统计全部细胞。',
+        '.': '。',
+        'Lasso': '套索',
+        'Rectangle': '矩形',
+        'Clear': '清除',
+        'Class': '分类',
+        'In gate': '门内',
+        '%s of gate': '占门内 %s',
+        '%s of class': '占该分类 %s',
+        'No cells in the gate.': '门内没有细胞。',
+        'Show on image': '在图像上显示',
+        'Outline colour of gated cells on the image': '门内细胞在图像上的轮廓颜色',
+        'Select in QuPath': '在 QuPath 中选中',
+        'Save gate…': '保存门…',
+        'Delete gate': '删除门',
+        'Add to classes': '加入分类',
+        'Remove from classes': '从分类中移除',
+        'Export gated cells CSV…': '导出门内细胞 CSV…',
+        'Write "Gate: <name>" on every cell in scope (1 inside, 0 outside) and the count and %s on each annotation in scope.': '在范围内每个细胞上写入 "Gate: <name>"（门内为 1，门外为 0），并在范围内每个标注上写入计数和 %s。',
+        'Add the gate name to the classification of the gated cells, so the other tools can pick them as a phenotype.': '把门名称加入门内细胞的分类，其他工具即可把它们当作一种表型选用。',
+        'Remove the gate name from every cell\'s classification.': '从所有细胞的分类中移除该门名称。',
+        'No gate. Left-drag on the plot to draw one.': '还没有门。在图上按住左键拖动即可画一个。',
+        'Current drawing': '当前绘制',
+        '%s: %d of %d cells (%.1f%%)': '%s：%d / %d 个细胞（%.1f%%）',
+        '\nDrawn on %s vs %s%s.': '\n绘制坐标：%s vs %s%s。',
+        ' (log)': '（对数）',
+        'Update gate measurements': '更新门测量值',
+        'Select %s cells in QuPath? This can take a moment.': '要在 QuPath 中选中 %s 个细胞吗？这可能需要一点时间。',
+        'Selected %s cells in QuPath.': '已在 QuPath 中选中 %s 个细胞。',
+        'Name for this gate': '门名称',
+        'Replace the saved gate \'%s\'?': '要替换已保存的门“%s”吗？',
+        ' and on %s annotation(s)': '及 %s 个标注',
+        ' (no annotation in scope, so cell measurements only)': '（范围内没有标注，因此只写入细胞测量值）',
+        'Gate \'%s\': %s of %s cells. Written as \'%s\' on cells%s. Press Ctrl+S to keep it.': '门“%s”：%s / %s 个细胞。已作为“%s”写入细胞%s。按 Ctrl+S 保存。',
+        'Delete gate \'%s\' and its measurements?': '要删除门“%s”及其测量值吗？',
+        '%s cells have \'%s\' in their classification. Remove it from them too?': '有 %s 个细胞的分类中含有“%s”。也从这些细胞中移除吗？',
+        'Added \'%s\' to the classification of %s cells. Other tools can now use \'%s+\'. Press Ctrl+S to keep it.': '已把“%s”加入 %s 个细胞的分类。其他工具现在可以使用“%s+”。按 Ctrl+S 保存。',
+        'Removed \'%s\' from the classification of %s cells.': '已把“%s”从 %s 个细胞的分类中移除。',
+        'Export gated cells': '导出门内细胞',
+        'Saved %s cells to %s': '已将 %s 个细胞保存到 %s',
+        'Gate': '门',
+        'Composition': '分类组成',
+        'Left-drag: draw a gate · Scroll: zoom · Right-drag: pan': '左键拖动：画门 · 滚轮：缩放 · 右键拖动：平移',
+    ]
+}
+
+
+// ---------------------------------------------------------------------------
 // Measurement names (same class as Spatial Figures)
 // ---------------------------------------------------------------------------
 
@@ -448,10 +593,12 @@ class PhenotypeViewerPanel {
         // Entry checks
         // ---------------------------------------------------------------------------
 
+        def tr = { String en, Object... args -> I18n.t(Zh.M, en, args) }
+
         def qupath = gui
         def viewer = getCurrentViewer()
         if (viewer == null || viewer.getImageData() == null) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image before running this script.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Open an image before running this script.'))
             return
         }
         def imageData = viewer.getImageData()
@@ -459,7 +606,7 @@ class PhenotypeViewerPanel {
         def server = imageData.getServer()
         def detections = new ArrayList<PathObject>(hierarchy.getDetectionObjects().findAll { it.getROI() != null })
         if (detections.isEmpty()) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'No cells found. Segment cells first.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('No cells found. Segment cells first.'))
             return
         }
 
@@ -514,10 +661,8 @@ class PhenotypeViewerPanel {
         boolean hasUmap = allMeasurements.contains(UMAP_X) && allMeasurements.contains(UMAP_Y)
         boolean hasCluster = allMeasurements.contains(CLUSTER_MEAS)
         if (markers.isEmpty() && !hasUmap) {
-            Dialogs.showErrorMessage(PANEL_TITLE,
-                    'The cells carry no marker intensities.\n\n' +
-                            'Measure intensities when segmenting (InstanSeg / Cellpose Bridge),\n' +
-                            'or run Spatial Figures → Cluster with UMAP to plot UMAP instead.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                    tr('The cells carry no marker intensities.\n\nMeasure intensities when segmenting (InstanSeg / Cellpose Bridge),\nor run Spatial Figures → Cluster with UMAP to plot UMAP instead.'))
             return
         }
         boolean defaultLog = phenoSettings['logScale'] != null ? Boolean.parseBoolean(phenoSettings['logScale']) : true
@@ -528,8 +673,8 @@ class PhenotypeViewerPanel {
         def clusterLabels = ImageSettings.load(imageData, CLUSTER_LEGEND_KEY)
         def clusterName = { int k ->
             def lab = clusterLabels[String.valueOf(k)]
-            if (lab == null) return "cluster #${k}".toString()
-            return lab ==~ /\d+/ ? "cluster ${lab}".toString() : lab
+            if (lab == null) return tr('cluster #%s', k)
+            return lab ==~ /\d+/ ? tr('cluster %s', lab) : lab
         }
 
         def state = [
@@ -664,15 +809,16 @@ class PhenotypeViewerPanel {
 
         /** Problem with a new gate name, or null. A gate name becomes a class component, so it must not clash. */
         def gateNameProblem = { String name ->
-            if (!name) return 'Enter a name.'
+            if (!name) return tr('Enter a name.')
             if (name.contains(':') || name.toCharArray().any { (it as int) < 32 })
-                return 'A gate name cannot contain ":" or control characters.'
-            if (name.equalsIgnoreCase(CURRENT_GATE))
-                return "'${CURRENT_GATE}' is reserved."
+                return tr('A gate name cannot contain ":" or control characters.')
+            // The translated label too: the gate list shows it for the current drawing
+            if (name.equalsIgnoreCase(CURRENT_GATE) || name.equalsIgnoreCase(tr(CURRENT_GATE)))
+                return tr('\'%s\' is reserved.', tr(CURRENT_GATE))
             if (markers.keySet().any { it.equalsIgnoreCase(name) } || channels.any { it?.equalsIgnoreCase(name) })
-                return "'${name}' is a marker. Pick a name that is not a marker or channel."
+                return tr('\'%s\' is a marker. Pick a name that is not a marker or channel.', name)
             if (!state.gates.containsKey(name) && classComponents().contains(name))
-                return "Cells already carry a class called '${name}'. Pick another name."
+                return tr('Cells already carry a class called \'%s\'. Pick another name.', name)
             return null
         }
 
@@ -786,11 +932,11 @@ class PhenotypeViewerPanel {
             def labelScope = new Label()
             labelScope.setWrapText(true)
             labelScope.setStyle('-fx-text-fill: #2c6fbb;')
-            def cbFollow = new CheckBox('Follow selection')
+            def cbFollow = new CheckBox(tr('Follow selection'))
             cbFollow.setSelected(true)
-            cbFollow.setTooltip(new Tooltip('Selecting annotations in QuPath sets the scope. Selecting cells does not change it.'))
-            def btnRefreshScope = new Button('Refresh from selection')
-            def btnWhole = new Button('Whole image')
+            cbFollow.setTooltip(new Tooltip(tr('Selecting annotations in QuPath sets the scope. Selecting cells does not change it.')))
+            def btnRefreshScope = new Button(tr('Refresh from selection'))
+            def btnWhole = new Button(tr('Whole image'))
 
             def applyScope = { List anns ->
                 state.scopeAnns = anns ?: []
@@ -806,14 +952,14 @@ class PhenotypeViewerPanel {
             def describeScope = {
                 def anns = state.scopeAnns as List
                 if (anns == null || anns.isEmpty()) {
-                    labelScope.setText("Scope: whole image (${detections.size()} cells)")
+                    labelScope.setText(tr('Scope: whole image (%s cells)', detections.size()))
                     return
                 }
                 def parts = anns.collect { PathObject a ->
-                    def name = a.getName() ?: a.getPathClass()?.toString() ?: 'Annotation'
+                    def name = a.getName() ?: a.getPathClass()?.toString() ?: tr('Annotation')
                     "${name} (${cellsInAnnotation(a).size()})"
                 }
-                labelScope.setText("Scope: ${parts.join(' · ')} — ${(state.scopeCells as List).size()} cells")
+                labelScope.setText(tr('Scope: %s — %s cells', parts.join(' · '), (state.scopeCells as List).size()))
             }
             describeScopeRef.run = describeScope
 
@@ -830,7 +976,7 @@ class PhenotypeViewerPanel {
             }
             btnRefreshScope.setOnAction({ e ->
                 if (!refreshScopeFromSelection())
-                    labelStatus.setText('No annotation is selected. Use "Whole image" to plot every cell.')
+                    labelStatus.setText(tr('No annotation is selected. Use "Whole image" to plot every cell.'))
             })
             btnWhole.setOnAction({ e -> applyScope([]) })
 
@@ -852,12 +998,15 @@ class PhenotypeViewerPanel {
             if (hasUmap) comboMode.getItems().add(MODE_UMAP)
             def comboX = new ComboBox<String>(FXCollections.observableArrayList(markers.keySet() as List))
             def comboY = new ComboBox<String>(FXCollections.observableArrayList(markers.keySet() as List))
-            def cbLog = new CheckBox('Log scale')
+            def cbLog = new CheckBox(tr('Log scale'))
             def comboColour = new ComboBox<String>()
             comboColour.getItems().add('Classification')
             if (hasCluster) comboColour.getItems().add('Cluster')
             comboColour.getItems().add('None')
-            def btnResetView = new Button('Reset zoom')
+            // Items stay English (compared and saved); only what is shown is translated
+            comboMode.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
+            comboColour.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
+            def btnResetView = new Button(tr('Reset zoom'))
 
             def markerNames = markers.keySet() as List
             def pick = { String saved, String fallback, List options ->
@@ -887,14 +1036,14 @@ class PhenotypeViewerPanel {
                 def xm = comboX.getValue(), ym = comboY.getValue()
                 if (xm == null || ym == null) return null
                 boolean log = cbLog.isSelected()
-                String suffix = log ? '  (log scale)' : ''
+                String suffix = log ? tr('  (log scale)') : ''
                 return [x: markers[xm].measurement, y: markers[ym].measurement, log: log,
                         xLabel: "${xm} — ${markers[xm].measurement}${suffix}".toString(),
                         yLabel: "${ym} — ${markers[ym].measurement}${suffix}".toString(),
                         xMarker: xm, yMarker: ym]
             }
 
-            def umapHint = new Label(hasUmap ? '' : 'UMAP: run Spatial figures → Cluster with UMAP and "Write cluster and UMAP to measurements" ticked.')
+            def umapHint = new Label(hasUmap ? '' : tr('UMAP: run Spatial figures → Cluster with UMAP and "Write cluster and UMAP to measurements" ticked.'))
             umapHint.setStyle('-fx-text-fill: #888;')
             def updateAxisControls = {
                 boolean umap = comboMode.getValue() == MODE_UMAP
@@ -904,8 +1053,8 @@ class PhenotypeViewerPanel {
             }
             updateAxisControls()
 
-            def axisBar = new HBox(8, new Label('Plot:'), comboMode, new Label('X:'), comboX, new Label('Y:'), comboY,
-                    cbLog, new Label('Colour by:'), comboColour, btnResetView)
+            def axisBar = new HBox(8, new Label(tr('Plot:')), comboMode, new Label('X:'), comboX, new Label('Y:'), comboY,
+                    cbLog, new Label(tr('Colour by:')), comboColour, btnResetView)
             axisBar.setAlignment(Pos.CENTER_LEFT)
 
             // ---- plot -------------------------------------------------------------
@@ -964,11 +1113,11 @@ class PhenotypeViewerPanel {
                     String key
                     if (mode == 'Cluster') {
                         double k = c.getMeasurementList().getOrDefault(CLUSTER_MEAS, Double.NaN)
-                        key = Double.isNaN(k) ? 'no cluster' : clusterName((int) k)
+                        key = Double.isNaN(k) ? tr('no cluster') : clusterName((int) k)
                     } else if (mode == 'None') {
                         key = null
                     } else {
-                        key = c.getPathClass()?.toString() ?: 'Unclassified'
+                        key = c.getPathClass()?.toString() ?: tr('Unclassified')
                     }
                     if (key != null) {
                         counts.put(key, (counts.get(key) ?: 0) + 1)
@@ -985,7 +1134,7 @@ class PhenotypeViewerPanel {
                     legendPane.getChildren().add(box)
                 }
                 if (counts.size() > 16)
-                    legendPane.getChildren().add(new Label("… ${counts.size() - 16} more"))
+                    legendPane.getChildren().add(new Label(tr('… %s more', counts.size() - 16)))
             }
 
             def rebuildPlot = {
@@ -1040,9 +1189,9 @@ class PhenotypeViewerPanel {
                 state.plot = [axes: ax, data: d, col: null, order: order, tX: tX, tY: tY, quad: [pp, pn, np, nn]]
                 recolour()
                 int drawn = Math.min(n, MAX_DRAWN)
-                labelStatus.setText("${n} cells plotted" +
-                        (d.excluded > 0 ? ", ${d.excluded} left out for a missing value" : '') +
-                        (n > MAX_DRAWN ? ". Showing a sample of about ${drawn}; gates always count every cell." : '.'))
+                labelStatus.setText(tr('%s cells plotted', n) +
+                        (d.excluded > 0 ? tr(', %s left out for a missing value', d.excluded) : '') +
+                        (n > MAX_DRAWN ? tr('. Showing a sample of about %s; gates always count every cell.', drawn) : tr('.')))
             }
             rebuildPlotRef.run = rebuildPlot
 
@@ -1054,7 +1203,7 @@ class PhenotypeViewerPanel {
                 def p = state.plot
                 if (p == null || w < padL + padR + 10 || h < padT + padB + 10) {
                     gc.setFill(Color.GRAY)
-                    gc.fillText('Choose markers to plot.', 20, 30)
+                    gc.fillText(tr('Choose markers to plot.'), 20, 30)
                     return
                 }
                 def v = state.view as double[]
@@ -1224,48 +1373,51 @@ class PhenotypeViewerPanel {
             // ---- gate panel -------------------------------------------------------
 
             def toolGroup = new ToggleGroup()
-            def tbLasso = new ToggleButton('Lasso')
-            def tbRect = new ToggleButton('Rectangle')
+            def tbLasso = new ToggleButton(tr('Lasso'))
+            def tbRect = new ToggleButton(tr('Rectangle'))
             tbLasso.setToggleGroup(toolGroup)
             tbRect.setToggleGroup(toolGroup)
             tbLasso.setSelected(true)
             // Keep one tool always on
             toolGroup.selectedToggleProperty().addListener({ o, was, now -> if (now == null) was.setSelected(true) })
-            def btnClear = new Button('Clear')
+            def btnClear = new Button(tr('Clear'))
 
             def comboGate = new ComboBox<String>()
             comboGate.setMaxWidth(Double.MAX_VALUE)
+            // Gate names are shown as typed; only the current-drawing entry is translated
+            comboGate.setConverter([toString: { String s -> s == null ? '' : (s == CURRENT_GATE ? tr(CURRENT_GATE) : s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
             def labelGate = new Label()
             labelGate.setWrapText(true)
 
             def table = new TableView<List>()
             table.setPrefHeight(220)
             table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY)
-            ['Class', 'In gate', '% of gate', '% of class'].eachWithIndex { String title, int idx ->
+            // '%s' filled with a percent sign: a bare "% o" would read as a format specifier
+            [tr('Class'), tr('In gate'), tr('%s of gate', '%'), tr('%s of class', '%')].eachWithIndex { String title, int idx ->
                 def col = new TableColumn<List, String>(title)
                 col.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[idx] as String) })
                 col.setSortable(false)
                 table.getColumns().add(col)
             }
-            table.setPlaceholder(new Label('No cells in the gate.'))
+            table.setPlaceholder(new Label(tr('No cells in the gate.')))
 
             def overlay = new GatedCellsOverlay(viewer.getOverlayOptions())
             viewer.getCustomOverlayLayers().add(overlay)
-            def cbHighlight = new CheckBox('Show on image')
+            def cbHighlight = new CheckBox(tr('Show on image'))
             cbHighlight.setSelected(true)
             def colourPicker = new ColorPicker(Color.web(viewSettings['highlight'] ?: pickHighlightColour()))
-            colourPicker.setTooltip(new Tooltip('Outline colour of gated cells on the image'))
+            colourPicker.setTooltip(new Tooltip(tr('Outline colour of gated cells on the image')))
 
-            def btnSelect = new Button('Select in QuPath')
-            def btnSave = new Button('Save gate…')
-            def btnDelete = new Button('Delete gate')
-            def btnAddClass = new Button('Add to classes')
-            def btnRemoveClass = new Button('Remove from classes')
-            def btnExport = new Button('Export gated cells CSV…')
+            def btnSelect = new Button(tr('Select in QuPath'))
+            def btnSave = new Button(tr('Save gate…'))
+            def btnDelete = new Button(tr('Delete gate'))
+            def btnAddClass = new Button(tr('Add to classes'))
+            def btnRemoveClass = new Button(tr('Remove from classes'))
+            def btnExport = new Button(tr('Export gated cells CSV…'))
             [btnSelect, btnSave, btnDelete, btnAddClass, btnRemoveClass, btnExport].each { it.setMaxWidth(Double.MAX_VALUE) }
-            btnSave.setTooltip(new Tooltip('Write "Gate: <name>" on every cell in scope (1 inside, 0 outside) and the count and % on each annotation in scope.'))
-            btnAddClass.setTooltip(new Tooltip('Add the gate name to the classification of the gated cells, so the other tools can pick them as a phenotype.'))
-            btnRemoveClass.setTooltip(new Tooltip('Remove the gate name from every cell\'s classification.'))
+            btnSave.setTooltip(new Tooltip(tr('Write "Gate: <name>" on every cell in scope (1 inside, 0 outside) and the count and %s on each annotation in scope.', '%')))
+            btnAddClass.setTooltip(new Tooltip(tr('Add the gate name to the classification of the gated cells, so the other tools can pick them as a phenotype.')))
+            btnRemoveClass.setTooltip(new Tooltip(tr('Remove the gate name from every cell\'s classification.')))
 
             def updateHighlight = {
                 overlay.cells = cbHighlight.isSelected() ? (state.members as List<PathObject>) : []
@@ -1290,25 +1442,25 @@ class PhenotypeViewerPanel {
                 def members = m.members as List<PathObject>
                 int universe = m.universe as int
                 if (g == null) {
-                    labelGate.setText('No gate. Left-drag on the plot to draw one.')
+                    labelGate.setText(tr('No gate. Left-drag on the plot to draw one.'))
                 } else {
-                    String name = g.name ?: CURRENT_GATE
+                    String name = g.name ?: tr(CURRENT_GATE)
                     def p = state.plot
                     boolean onScreen = p != null && g.sameAxes(p.axes.x as String, p.axes.y as String, p.axes.log as boolean)
-                    labelGate.setText(String.format(Locale.ROOT, '%s: %d of %d cells (%.1f%%)', name, members.size(), universe,
+                    labelGate.setText(tr('%s: %d of %d cells (%.1f%%)', name, members.size(), universe,
                             universe == 0 ? 0d : 100d * members.size() / universe) +
-                            (onScreen ? '' : "\nDrawn on ${g.xMeas} vs ${g.yMeas}${g.log ? ' (log)' : ''}."))
+                            (onScreen ? '' : tr('\nDrawn on %s vs %s%s.', g.xMeas, g.yMeas, g.log ? tr(' (log)') : '')))
                 }
                 // Composition by classification
                 def inGate = new HashMap<String, Integer>()
                 for (PathObject c : members) {
-                    def k = c.getPathClass()?.toString() ?: 'Unclassified'
+                    def k = c.getPathClass()?.toString() ?: tr('Unclassified')
                     inGate.put(k, (inGate.get(k) ?: 0) + 1)
                 }
                 def total = new HashMap<String, Integer>()
                 if (m.data != null)
                     for (PathObject c : (m.data.objs as List<PathObject>)) {
-                        def k = c.getPathClass()?.toString() ?: 'Unclassified'
+                        def k = c.getPathClass()?.toString() ?: tr('Unclassified')
                         total.put(k, (total.get(k) ?: 0) + 1)
                     }
                 def rows = inGate.entrySet().sort { -it.value }.collect { e ->
@@ -1321,7 +1473,7 @@ class PhenotypeViewerPanel {
 
                 boolean saved = state.active != null
                 btnSave.setDisable(g == null)
-                btnSave.setText(saved ? 'Update gate measurements' : 'Save gate…')
+                btnSave.setText(saved ? tr('Update gate measurements') : tr('Save gate…'))
                 btnDelete.setDisable(!saved)
                 btnAddClass.setDisable(!saved || members.isEmpty())
                 btnRemoveClass.setDisable(!saved)
@@ -1482,26 +1634,26 @@ class PhenotypeViewerPanel {
                 def members = state.members as List<PathObject>
                 if (members.isEmpty()) return
                 if (members.size() > SELECT_CONFIRM &&
-                        !Dialogs.showConfirmDialog(PANEL_TITLE, "Select ${members.size()} cells in QuPath? This can take a moment."))
+                        !Dialogs.showConfirmDialog(tr(PANEL_TITLE), tr('Select %s cells in QuPath? This can take a moment.', members.size())))
                     return
                 // Selecting cells leaves the scope alone: only annotations set it
                 hierarchy.getSelectionModel().setSelectedObjects(members, members[0])
-                labelStatus.setText("Selected ${members.size()} cells in QuPath.")
+                labelStatus.setText(tr('Selected %s cells in QuPath.', members.size()))
             })
 
             btnSave.setOnAction({ e ->
                 def g = activeGate()
                 if (g == null) return
                 if (state.active == null) {
-                    def name = Dialogs.showInputDialog(PANEL_TITLE, 'Name for this gate', "Gate ${state.gates.size() + 1}".toString())?.trim()
+                    def name = Dialogs.showInputDialog(tr(PANEL_TITLE), tr('Name for this gate'), "Gate ${state.gates.size() + 1}".toString())?.trim()
                     if (name == null) return
                     def problem = gateNameProblem(name)
                     if (problem) {
-                        Dialogs.showErrorMessage(PANEL_TITLE, problem)
+                        Dialogs.showErrorMessage(tr(PANEL_TITLE), problem)
                         return
                     }
                     if (state.gates.containsKey(name) &&
-                            !Dialogs.showConfirmDialog(PANEL_TITLE, "Replace the saved gate '${name}'?"))
+                            !Dialogs.showConfirmDialog(tr(PANEL_TITLE), tr('Replace the saved gate \'%s\'?', name)))
                         return
                     g = g.named(name)
                     state.gates.put(name, g)
@@ -1511,20 +1663,20 @@ class PhenotypeViewerPanel {
                 }
                 def r = writeGateMeasurements(g)
                 refreshActive()
-                def where = r.anns > 0 ? " and on ${r.anns} annotation(s)" : ' (no annotation in scope, so cell measurements only)'
-                Dialogs.showInfoNotification(PANEL_TITLE,
-                        "Gate '${g.name}': ${r.inGate} of ${r.universe} cells. Written as '${GATE_PREFIX}${g.name}' on cells${where}. Press Ctrl+S to keep it.")
+                def where = r.anns > 0 ? tr(' and on %s annotation(s)', r.anns) : tr(' (no annotation in scope, so cell measurements only)')
+                Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                        tr('Gate \'%s\': %s of %s cells. Written as \'%s\' on cells%s. Press Ctrl+S to keep it.', g.name, r.inGate, r.universe, GATE_PREFIX + g.name, where))
             })
 
             btnDelete.setOnAction({ e ->
                 def name = state.active
                 if (name == null) return
-                if (!Dialogs.showConfirmDialog(PANEL_TITLE, "Delete gate '${name}' and its measurements?"))
+                if (!Dialogs.showConfirmDialog(tr(PANEL_TITLE), tr('Delete gate \'%s\' and its measurements?', name)))
                     return
                 removeGateMeasurements(name)
                 int withClass = detections.count { d -> d.getPathClass() != null && PathClassTools.splitNames(d.getPathClass()).contains(name) } as int
-                if (withClass > 0 && Dialogs.showConfirmDialog(PANEL_TITLE,
-                        "${withClass} cells have '${name}' in their classification. Remove it from them too?")) {
+                if (withClass > 0 && Dialogs.showConfirmDialog(tr(PANEL_TITLE),
+                        tr('%s cells have \'%s\' in their classification. Remove it from them too?', withClass, name))) {
                     def changed = stripFromClasses(name)
                     hierarchy.fireObjectClassificationsChangedEvent(hierarchy, changed)
                     recolour()
@@ -1552,8 +1704,8 @@ class PhenotypeViewerPanel {
                 recolour()
                 refreshActive()
                 redraw()
-                Dialogs.showInfoNotification(PANEL_TITLE,
-                        "Added '${name}' to the classification of ${members.size()} cells. Other tools can now use '${name}+'. Press Ctrl+S to keep it.")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                        tr('Added \'%s\' to the classification of %s cells. Other tools can now use \'%s+\'. Press Ctrl+S to keep it.', name, members.size(), name))
             })
 
             btnRemoveClass.setOnAction({ e ->
@@ -1565,7 +1717,7 @@ class PhenotypeViewerPanel {
                 recolour()
                 refreshActive()
                 redraw()
-                labelStatus.setText("Removed '${name}' from the classification of ${changed.size()} cells.")
+                labelStatus.setText(tr('Removed \'%s\' from the classification of %s cells.', name, changed.size()))
             })
 
             btnExport.setOnAction({ e ->
@@ -1575,7 +1727,7 @@ class PhenotypeViewerPanel {
                 def d = m.data
                 boolean[] mask = m.mask
                 def chooser = new FileChooser()
-                chooser.setTitle('Export gated cells')
+                chooser.setTitle(tr('Export gated cells'))
                 def safe = (g.name ?: 'gate').replaceAll(/[^A-Za-z0-9_.\-]+/, '_')
                 chooser.setInitialFileName("${imageName}_${safe}_cells.csv")
                 chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
@@ -1600,7 +1752,7 @@ class PhenotypeViewerPanel {
                     rows++
                 }
                 file.setText(sb.toString(), 'UTF-8')
-                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${rows} cells to ${file.getName()}")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Saved %s cells to %s', rows, file.getName()))
             })
 
             // ---- layout -----------------------------------------------------------
@@ -1609,8 +1761,8 @@ class PhenotypeViewerPanel {
             def highlightBox = new HBox(8, cbHighlight, colourPicker)
             highlightBox.setAlignment(Pos.CENTER_LEFT)
             def side = new VBox(8,
-                    new Label('Gate'), comboGate, toolBox, labelGate,
-                    new Label('Composition'), table,
+                    new Label(tr('Gate')), comboGate, toolBox, labelGate,
+                    new Label(tr('Composition')), table,
                     highlightBox,
                     btnSelect, btnSave, btnDelete,
                     new Separator(), btnAddClass, btnRemoveClass,
@@ -1619,7 +1771,7 @@ class PhenotypeViewerPanel {
             side.setMinWidth(300)
             VBox.setVgrow(table, Priority.ALWAYS)
 
-            def hint = new Label('Left-drag: draw a gate · Scroll: zoom · Right-drag: pan')
+            def hint = new Label(tr('Left-drag: draw a gate · Scroll: zoom · Right-drag: pan'))
             hint.setStyle('-fx-text-fill: #888;')
             def plotBox = new VBox(4, plotPane, hint, legendPane)
             VBox.setVgrow(plotPane, Priority.ALWAYS)
@@ -1631,7 +1783,7 @@ class PhenotypeViewerPanel {
             root.setPadding(new Insets(10))
 
             def stage = new Stage()
-            stage.setTitle(PANEL_TITLE)
+            stage.setTitle(tr(PANEL_TITLE))
             stage.initOwner(qupath.getStage())
             stage.setScene(new Scene(root, 1160, 820))
             stage.setOnHidden({ e ->

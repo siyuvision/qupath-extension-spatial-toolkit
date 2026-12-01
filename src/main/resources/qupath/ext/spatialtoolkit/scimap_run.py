@@ -38,6 +38,71 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
+# Language of the human-readable part of the log lines ("lang" in params.txt).
+# The PREFIX| tags stay as they are; figure text stays English (it goes into papers).
+LANG = "en"
+
+ZH = {
+    "Loading cells": "正在加载细胞",
+    "loading cells from {}": "正在从 {} 加载细胞",
+    "markers missing from cells.csv: {}": "cells.csv 中缺少这些 marker：{}",
+    "cells.csv is empty": "cells.csv 是空的",
+    "loaded {} thresholds": "已加载 {} 个阈值",
+    "rescaled with log1p(intensity)/log1p(threshold)": "已按 log1p(强度)/log1p(阈值) 缩放",
+    "anndata not installed: {}": "未安装 anndata：{}",
+    "scimap not installed: {}": "未安装 scimap：{}",
+    "Leiden clustering (silent for a while on large data)": "Leiden 聚类（数据量大时会有一段时间没有输出）",
+    "running leiden clustering": "正在运行 Leiden 聚类",
+    "leiden produced no label column": "Leiden 没有生成标签列",
+    "leiden failed: {}": "Leiden 聚类失败：{}",
+    "Phenotyping from your rules": "正在按你的规则判定表型",
+    "missing phenotype_workflow.csv — fill rules in Spatial Figures": "缺少 phenotype_workflow.csv，请在空间作图中填写规则",
+    "phenotype mode needs Phenotype Caller thresholds. Data tab → Load thresholds CSV… then re-run. "
+    "Or switch Label source to 'classification' to use QuPath Phenotype Caller combo classes directly.":
+        "“表型”模式需要表型判定的阈值。请在数据标签页点“加载阈值 CSV…”后重新运行。"
+        "或者把标签来源改为“分类”，直接使用表型判定生成的 QuPath 组合分类。",
+    "phenotype workflow: {} rules, columns={}": "表型规则：{} 条，列={}",
+    "rules use markers without thresholds: {}. Loaded thresholds for: {}":
+        "规则中用到了没有阈值的 marker：{}。已加载阈值的 marker：{}",
+    "threshold {} = {:g}": "阈值 {} = {:g}",
+    "scimap.pp.rescale with manual gates (pos = value > 0.5)": "已用手动门值执行 scimap.pp.rescale（值 > 0.5 为阳性）",
+    "scimap.pp.rescale failed ({}); keeping log1p/threshold matrix": "scimap.pp.rescale 失败（{}）；继续使用 log1p/阈值矩阵",
+    "after rescale: {} pos (>0.5) = {:.1f}% of cells": "缩放后：{} 阳性（>0.5）占细胞的 {:.1f}%",
+    "phenotype_cells done: {} (Other/unmatched={}, {:.1f}%)": "phenotype_cells 完成：{}（Other/未匹配={}，{:.1f}%）",
+    "phenotype workflow failed: {}": "表型判定失败：{}",
+    "merged {} rare QuPath classes (<{} cells) into Other": "已把 {} 个稀有 QuPath 分类（少于 {} 个细胞）合并为 Other",
+    "using classification as {}: {} raw combos → {} plotted classes": "使用分类作为 {}：{} 个原始组合 → {} 个绘图类别",
+    "n_cells={} n_labels={}": "细胞数={} 标签数={}",
+    "Building figures": "正在生成图表",
+    "heatmap": "热图",
+    "scimap heatmap failed ({}); writing fallback": "scimap 热图失败（{}）；改用备用方法绘制",
+    "fallback heatmap failed: {}": "备用热图也失败了：{}",
+    "spatial scatter (equal µm axes, Y down like QuPath)": "空间散点图（µm 等比例坐标轴，Y 轴向下，与 QuPath 一致）",
+    "spatial plot failed ({}); trying scimap fallback": "空间散点图失败（{}）；尝试 scimap 备用方法",
+    "scimap spatial failed: {}": "scimap 空间图失败：{}",
+    "fallback spatial failed: {}": "备用空间图也失败了：{}",
+    "UMAP via scimap (no PCA — ~6 markers is already low-D)": "用 scimap 计算 UMAP（不做 PCA：约 6 个 marker 本身就是低维）",
+    "scimap UMAP failed ({}); trying scanpy fallback": "scimap UMAP 失败（{}）；尝试 scanpy 备用方法",
+    "UMAP skipped: {}": "已跳过 UMAP：{}",
+    "spatial interaction radius={}": "空间相互作用，半径={}",
+    "interaction skipped: {}": "已跳过相互作用分析：{}",
+    "UMAP has {} rows for {} cells; not written": "UMAP 有 {} 行，但细胞有 {} 个；未写入",
+    "wrote cluster_summary.csv ({} clusters)": "已写入 cluster_summary.csv（{} 个聚类）",
+    "cluster {}: n={}  suggest≈ {}": "聚类 {}：n={}  建议≈ {}",
+    "cluster_summary failed: {}": "cluster_summary 失败：{}",
+    "Done": "完成",
+}
+
+
+def tr(en: str, *args) -> str:
+    """The text for an English template: Chinese when lang is zh, else English."""
+    s = ZH.get(en, en) if LANG == "zh" else en
+    try:
+        return s.format(*args)
+    except Exception:
+        return en.format(*args)
+
+
 def main(work_dir: str) -> int:
     params_path = os.path.join(work_dir, "params.txt")
     cells_path = os.path.join(work_dir, "cells.csv")
@@ -48,6 +113,8 @@ def main(work_dir: str) -> int:
         return 2
 
     params = read_params(params_path)
+    global LANG
+    LANG = "zh" if params.get("lang", "en") == "zh" else "en"
     outdir = params.get("outdir") or work_dir
     os.makedirs(outdir, exist_ok=True)
 
@@ -62,8 +129,8 @@ def main(work_dir: str) -> int:
     label_key = params.get("label_key", "phenotype")
     workflow_path = os.path.join(work_dir, "phenotype_workflow.csv")
 
-    log("STAGE|Loading cells")
-    log(f"INFO|loading cells from {cells_path}")
+    log("STAGE|" + tr("Loading cells"))
+    log("INFO|" + tr("loading cells from {}", cells_path))
     import pandas as pd
     import numpy as np
 
@@ -73,10 +140,10 @@ def main(work_dir: str) -> int:
         markers = [c for c in df.columns if c not in skip]
     missing = [m for m in markers if m not in df.columns]
     if missing:
-        log(f"ERROR|markers missing from cells.csv: {','.join(missing)}")
+        log("ERROR|" + tr("markers missing from cells.csv: {}", ",".join(missing)))
         return 3
     if df.empty:
-        log("ERROR|cells.csv is empty")
+        log("ERROR|" + tr("cells.csv is empty"))
         return 3
 
     # Thresholds: Phenotype Caller CSV → marker -> threshold
@@ -92,7 +159,7 @@ def main(work_dir: str) -> int:
                         thr[m] = t
                 except Exception:
                     pass
-        log(f"INFO|loaded {len(thr)} thresholds")
+        log("INFO|" + tr("loaded {} thresholds", len(thr)))
 
     X = df[markers].astype(float).to_numpy()
     X = np.nan_to_num(X, nan=0.0)
@@ -102,14 +169,14 @@ def main(work_dir: str) -> int:
         scale = np.array([np.log1p(thr.get(m, 1.0)) for m in markers], dtype=float)
         scale[scale <= 0] = 1.0
         X_rescaled = X_log / scale
-        log("INFO|rescaled with log1p(intensity)/log1p(threshold)")
+        log("INFO|" + tr("rescaled with log1p(intensity)/log1p(threshold)"))
     else:
         X_rescaled = X.copy()
 
     try:
         import anndata as ad
     except Exception as e:
-        log(f"ERROR|anndata not installed: {e}")
+        log("ERROR|" + tr("anndata not installed: {}", e))
         return 4
 
     obs = pd.DataFrame(
@@ -137,13 +204,13 @@ def main(work_dir: str) -> int:
     try:
         import scimap as sm
     except Exception as e:
-        log(f"ERROR|scimap not installed: {e}")
+        log("ERROR|" + tr("scimap not installed: {}", e))
         return 4
 
     # ---- phenotype / cluster labels ---------------------------------------
     if method == "leiden":
-        log("STAGE|Leiden clustering (silent for a while on large data)")
-        log("INFO|running leiden clustering")
+        log("STAGE|" + tr("Leiden clustering (silent for a while on large data)"))
+        log("INFO|" + tr("running leiden clustering"))
         try:
             adata = sm.tl.cluster(
                 adata, method="leiden", resolution=leiden_res, use_raw=False, log=False
@@ -155,28 +222,29 @@ def main(work_dir: str) -> int:
                         src = c
                         break
             if src is None:
-                log("ERROR|leiden produced no label column")
+                log("ERROR|" + tr("leiden produced no label column"))
                 return 5
             adata.obs[label_key] = adata.obs[src].astype(str)
         except Exception as e:
-            log(f"ERROR|leiden failed: {e}")
+            log("ERROR|" + tr("leiden failed: {}", e))
             traceback.print_exc()
             return 5
     elif method == "phenotype":
-        log("STAGE|Phenotyping from your rules")
+        log("STAGE|" + tr("Phenotyping from your rules"))
         # Prior-knowledge workflow (same idea as run_scimap_clustering.py)
         if not os.path.isfile(workflow_path):
-            log("ERROR|missing phenotype_workflow.csv — fill rules in Spatial Figures")
+            log("ERROR|" + tr("missing phenotype_workflow.csv — fill rules in Spatial Figures"))
             return 6
         # Without Phenotype Caller thresholds, X is raw intensity and
         # phenotype_cells uses gate=0.5 → nearly every cell looks "pos".
         # That floods nested rules like Tumor→PDL1+ Tumor.
         if not thr:
             log(
-                "ERROR|phenotype mode needs Phenotype Caller thresholds. "
-                "Data tab → Load thresholds CSV… then re-run. "
-                "Or switch Label source to 'classification' to use QuPath "
-                "Phenotype Caller combo classes directly."
+                "ERROR|"
+                + tr(
+                    "phenotype mode needs Phenotype Caller thresholds. Data tab → Load thresholds CSV… then re-run. "
+                    "Or switch Label source to 'classification' to use QuPath Phenotype Caller combo classes directly."
+                )
             )
             return 6
         try:
@@ -184,18 +252,22 @@ def main(work_dir: str) -> int:
             # Drop completely empty marker columns (all blank gates)
             keep = [c for c in wf.columns if c in ("parent", "phenotype") or wf[c].astype(str).str.strip().replace("nan", "").ne("").any()]
             wf = wf[keep]
-            log(f"INFO|phenotype workflow: {len(wf)} rules, columns={list(wf.columns)}")
+            log("INFO|" + tr("phenotype workflow: {} rules, columns={}", len(wf), list(wf.columns)))
             used_markers = [c for c in wf.columns if c not in ("parent", "phenotype")]
             missing_gates = [m for m in used_markers if m not in thr]
             if missing_gates:
                 log(
-                    f"ERROR|rules use markers without thresholds: {missing_gates}. "
-                    f"Loaded thresholds for: {sorted(thr.keys())}"
+                    "ERROR|"
+                    + tr(
+                        "rules use markers without thresholds: {}. Loaded thresholds for: {}",
+                        missing_gates,
+                        sorted(thr.keys()),
+                    )
                 )
                 return 6
             for m, t in thr.items():
                 if m in markers:
-                    log(f"INFO|threshold {m} = {t:g}")
+                    log("INFO|" + tr("threshold {} = {:g}", m, t))
             # Prefer scimap rescale when gates exist (values >0.5 => positive)
             try:
                 gates = pd.DataFrame(
@@ -215,9 +287,9 @@ def main(work_dir: str) -> int:
                 adata_raw.obs["Y_centroid"] = adata.obs["Y_centroid"]
                 adata_raw.raw = adata_raw.copy()
                 adata = sm.pp.rescale(adata_raw, gate=gates, log=False, imageid="imageid")
-                log("INFO|scimap.pp.rescale with manual gates (pos = value > 0.5)")
+                log("INFO|" + tr("scimap.pp.rescale with manual gates (pos = value > 0.5)"))
             except Exception as e:
-                log(f"WARN|scimap.pp.rescale failed ({e}); keeping log1p/threshold matrix")
+                log("WARN|" + tr("scimap.pp.rescale failed ({}); keeping log1p/threshold matrix", e))
             # Diagnostics: fraction "positive" before calling phenotype_cells
             Xuse = adata.X
             if hasattr(Xuse, "toarray"):
@@ -225,7 +297,7 @@ def main(work_dir: str) -> int:
             Xuse = np.asarray(Xuse, dtype=float)
             for j, m in enumerate(markers):
                 frac = float(np.mean(Xuse[:, j] > 0.5))
-                log(f"INFO|after rescale: {m} pos (>0.5) = {100.0 * frac:.1f}% of cells")
+                log("INFO|" + tr("after rescale: {} pos (>0.5) = {:.1f}% of cells", m, 100.0 * frac))
             adata = sm.tl.phenotype_cells(adata, phenotype=wf, label=label_key, gate=0.5)
             # scimap uses "Unknown" for cells that match no rule; keep them on
             # the plot as Other so typical-only templates don't pretend full coverage.
@@ -236,11 +308,16 @@ def main(work_dir: str) -> int:
             vc = adata.obs[label_key].astype(str).value_counts()
             n_other = int(vc.get("Other", 0))
             log(
-                f"INFO|phenotype_cells done: {vc.to_dict()} "
-                f"(Other/unmatched={n_other}, {100.0 * n_other / max(adata.n_obs, 1):.1f}%)"
+                "INFO|"
+                + tr(
+                    "phenotype_cells done: {} (Other/unmatched={}, {:.1f}%)",
+                    vc.to_dict(),
+                    n_other,
+                    100.0 * n_other / max(adata.n_obs, 1),
+                )
             )
         except Exception as e:
-            log(f"ERROR|phenotype workflow failed: {e}")
+            log("ERROR|" + tr("phenotype workflow failed: {}", e))
             traceback.print_exc()
             return 6
     else:
@@ -253,20 +330,25 @@ def main(work_dir: str) -> int:
             if rare:
                 labels = labels.where(~labels.isin(rare), other="Other")
                 log(
-                    f"INFO|merged {len(rare)} rare QuPath classes "
-                    f"(<{min_class_count} cells) into Other"
+                    "INFO|"
+                    + tr("merged {} rare QuPath classes (<{} cells) into Other", len(rare), min_class_count)
                 )
         adata.obs[label_key] = labels
         log(
-            f"INFO|using classification as {label_key}: "
-            f"{n_before} raw combos → {adata.obs[label_key].nunique()} plotted classes"
+            "INFO|"
+            + tr(
+                "using classification as {}: {} raw combos → {} plotted classes",
+                label_key,
+                n_before,
+                adata.obs[label_key].nunique(),
+            )
         )
 
     n_labels = int(adata.obs[label_key].nunique())
-    log(f"INFO|n_cells={adata.n_obs} n_labels={n_labels}")
+    log("INFO|" + tr("n_cells={} n_labels={}", adata.n_obs, n_labels))
 
     # ---- figures ----------------------------------------------------------
-    log("STAGE|Building figures")
+    log("STAGE|" + tr("Building figures"))
     import matplotlib
 
     matplotlib.use("Agg")
@@ -279,7 +361,7 @@ def main(work_dir: str) -> int:
     labels_path = os.path.join(outdir, "cluster_labels.csv")
 
     try:
-        log("INFO|heatmap")
+        log("INFO|" + tr("heatmap"))
         sm.pl.heatmap(
             adata,
             groupBy=label_key,
@@ -293,7 +375,7 @@ def main(work_dir: str) -> int:
         )
         plt.close("all")
     except Exception as e:
-        log(f"WARN|scimap heatmap failed ({e}); writing fallback")
+        log("WARN|" + tr("scimap heatmap failed ({}); writing fallback", e))
         traceback.print_exc()
         try:
             means = (
@@ -314,10 +396,10 @@ def main(work_dir: str) -> int:
             fig.savefig(heatmap_path, dpi=150)
             plt.close(fig)
         except Exception as e2:
-            log(f"ERROR|fallback heatmap failed: {e2}")
+            log("ERROR|" + tr("fallback heatmap failed: {}", e2))
 
     try:
-        log("INFO|spatial scatter (equal µm axes, Y down like QuPath)")
+        log("INFO|" + tr("spatial scatter (equal µm axes, Y down like QuPath)"))
         x = adata.obs["X_centroid"].to_numpy(dtype=float)
         y = adata.obs["Y_centroid"].to_numpy(dtype=float)
         labels = adata.obs[label_key].astype(str)
@@ -368,7 +450,7 @@ def main(work_dir: str) -> int:
         fig.savefig(spatial_path, dpi=200, bbox_inches="tight")
         plt.close(fig)
     except Exception as e:
-        log(f"WARN|spatial plot failed ({e}); trying scimap fallback")
+        log("WARN|" + tr("spatial plot failed ({}); trying scimap fallback", e))
         traceback.print_exc()
         try:
             sm.pl.spatial_scatterPlot(
@@ -383,7 +465,7 @@ def main(work_dir: str) -> int:
             )
             plt.close("all")
         except Exception as e2:
-            log(f"ERROR|scimap spatial failed: {e2}")
+            log("ERROR|" + tr("scimap spatial failed: {}", e2))
             try:
                 fig, ax = plt.subplots(figsize=(5, 5))
                 cats = adata.obs[label_key].astype("category")
@@ -405,12 +487,12 @@ def main(work_dir: str) -> int:
                 fig.savefig(spatial_path, dpi=150)
                 plt.close(fig)
             except Exception as e3:
-                log(f"ERROR|fallback spatial failed: {e3}")
+                log("ERROR|" + tr("fallback spatial failed: {}", e3))
 
     umap_coords = None  # per-cell UMAP, in adata.obs order, for cluster_labels.csv
     if do_umap:
         try:
-            log("INFO|UMAP via scimap (no PCA — ~6 markers is already low-D)")
+            log("INFO|" + tr("UMAP via scimap (no PCA — ~6 markers is already low-D)"))
             # Same idea as run_scimap_clustering.py. scRNA-seq needs PCA because
             # gene space is huge; multiplex IF does not.
             adata = sm.tl.umap(adata, use_raw=False, log=False, random_state=0)
@@ -459,7 +541,7 @@ def main(work_dir: str) -> int:
             fig.savefig(umap_path, dpi=200, bbox_inches="tight")
             plt.close(fig)
         except Exception as e:
-            log(f"WARN|scimap UMAP failed ({e}); trying scanpy fallback")
+            log("WARN|" + tr("scimap UMAP failed ({}); trying scanpy fallback", e))
             traceback.print_exc()
             try:
                 import scanpy as sc
@@ -480,12 +562,12 @@ def main(work_dir: str) -> int:
                 fig.savefig(umap_path, dpi=150)
                 plt.close(fig)
             except Exception as e2:
-                log(f"WARN|UMAP skipped: {e2}")
+                log("WARN|" + tr("UMAP skipped: {}", e2))
                 traceback.print_exc()
 
     if do_interaction and n_labels >= 2:
         try:
-            log(f"INFO|spatial interaction radius={radius_um}")
+            log("INFO|" + tr("spatial interaction radius={}", radius_um))
             adata = sm.tl.spatial_interaction(
                 adata, method="radius", radius=radius_um, phenotype=label_key, imageid="imageid"
             )
@@ -499,13 +581,13 @@ def main(work_dir: str) -> int:
             )
             plt.close("all")
         except Exception as e:
-            log(f"WARN|interaction skipped: {e}")
+            log("WARN|" + tr("interaction skipped: {}", e))
             traceback.print_exc()
 
     # Labels for QuPath write-back (no quoting surprises for UUIDs). UMAP
     # columns are empty when UMAP was not run, so the viewer can tell.
     if umap_coords is not None and len(umap_coords) != adata.n_obs:
-        log(f"WARN|UMAP has {len(umap_coords)} rows for {adata.n_obs} cells; not written")
+        log("WARN|" + tr("UMAP has {} rows for {} cells; not written", len(umap_coords), adata.n_obs))
         umap_coords = None
     with open(labels_path, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
@@ -537,12 +619,12 @@ def main(work_dir: str) -> int:
         out.insert(0, "n_cells", counts.reindex(means.index).values)
         out.insert(1, "top_markers", hints)
         out.to_csv(summary_path)
-        log(f"INFO|wrote cluster_summary.csv ({len(means)} clusters)")
+        log("INFO|" + tr("wrote cluster_summary.csv ({} clusters)", len(means)))
         for cl, hint in zip(means.index.astype(str), hints):
             n = int(counts.get(cl, 0))
-            log(f"INFO|cluster {cl}: n={n}  suggest≈ {hint}")
+            log("INFO|" + tr("cluster {}: n={}  suggest≈ {}", cl, n, hint))
     except Exception as e:
-        log(f"WARN|cluster_summary failed: {e}")
+        log("WARN|" + tr("cluster_summary failed: {}", e))
         traceback.print_exc()
 
     log(f"DONE|{outdir}")
@@ -557,7 +639,7 @@ def main(work_dir: str) -> int:
         p = os.path.join(outdir, name)
         if os.path.isfile(p):
             log(f"FILE|{name}")
-    log("STAGE|Done")
+    log("STAGE|" + tr("Done"))
     return 0
 
 

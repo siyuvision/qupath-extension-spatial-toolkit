@@ -62,6 +62,192 @@ import qupath.lib.gui.QuPathGUI
 
 
 // ---------------------------------------------------------------------------
+// Language: English or Chinese. One preference shared by every tool in this
+// toolkit and by the extension, so switching it in one place switches all.
+//
+// Duplicated verbatim in each script (canonical copy: tools/i18n/I18n.groovy);
+// tools/check_i18n.py fails if a copy drifts.
+// ---------------------------------------------------------------------------
+
+class I18n {
+
+    static final String NODE = 'qupath/spatial-toolkit'
+    static final String KEY = 'language'
+
+    /**
+     * 'zh' or 'en'. Not set yet: Chinese when the operating system's language
+     * is Chinese. Read from user.language, which the JVM takes from the system
+     * at start-up; QuPath may change the default Locale for number formatting.
+     */
+    static String lang() {
+        String v = null
+        try {
+            v = java.util.prefs.Preferences.userRoot().node(NODE).get(KEY, null)
+        } catch (Throwable ignored) {
+        }
+        if (v == 'zh' || v == 'en')
+            return v
+        String sys = System.getProperty('user.language') ?: Locale.getDefault().getLanguage()
+        return sys == 'zh' ? 'zh' : 'en'
+    }
+
+    static void setLang(String v) {
+        java.util.prefs.Preferences.userRoot().node(NODE).put(KEY, v == 'zh' ? 'zh' : 'en')
+    }
+
+    static boolean zh() {
+        return lang() == 'zh'
+    }
+
+    /**
+     * The text to show for an English source string: its Chinese entry when the
+     * language is Chinese, otherwise the English itself. A missing entry falls
+     * back to English, so an untranslated string is never an error. Arguments
+     * fill %s placeholders after translation; with arguments, a literal percent
+     * sign must be written %%.
+     */
+    static String t(Map<String, String> table, String en, Object... args) {
+        String s = en
+        if (table != null && zh() && table.get(en) != null)
+            s = table.get(en)
+        if (args == null || args.length == 0)
+            return s
+        return String.format(Locale.ROOT, s, args)
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Chinese text, keyed by the English it replaces
+// ---------------------------------------------------------------------------
+
+class Zh {
+    static final Map<String, String> M = [
+            'Cellpose bridge': 'Cellpose 桥接',
+            // environment discovery
+            'not runnable': '无法运行',
+            'cellpose not installed': '未安装 cellpose',
+            'could not query packages': '无法查询已安装的程序包',
+            'cellpose not installed, and Python %s.%s is newer than cellpose supports': '未安装 cellpose，且 Python %s.%s 版本过新，cellpose 尚不支持',
+            'probe timed out': '检测超时',
+            'No Python with Cellpose was found.': '没有找到装有 Cellpose 的 Python。',
+            'The most promising interpreter is:': '最合适的解释器是：',
+            'Install Cellpose into it:': '在其中安装 Cellpose：',
+            'For GPU, install a CUDA build of PyTorch first — see the Cellpose README.': '如需使用 GPU，请先安装 CUDA 版的 PyTorch，详见 Cellpose 的 README。',
+            'Every interpreter found is Python 3.13 or newer, which Cellpose does not\nsupport yet. Create an environment on Python 3.10-3.12, for example:': '找到的解释器都是 Python 3.13 或更新版本，Cellpose 暂不支持。\n请用 Python 3.10-3.12 新建一个环境，例如：',
+            'Then reopen this panel; the environment will be found automatically.': '然后重新打开本面板，会自动找到该环境。',
+            'Looking for a Python with Cellpose…': '正在查找装有 Cellpose 的 Python…',
+            'Searching project folders…': '正在搜索项目文件夹…',
+            'Found %s usable environments': '找到 %s 个可用环境',
+            'Found %s usable environment': '找到 %s 个可用环境',
+            '. GPU is available.': '。GPU 可用。',
+            '. No GPU detected, Cellpose will use the CPU.': '。未检测到 GPU，Cellpose 将使用 CPU。',
+            '  If yours is missing, try Search project folders.': '如果没有你的环境，请试试“搜索项目文件夹”。',
+            'No usable environment found anywhere.': '所有位置都没有找到可用的环境。',
+            'None found in the usual places. Try Search project folders.': '常用位置中没有找到。请试试“搜索项目文件夹”。',
+            'Probed %s interpreters in %.1f s%s:': '已检测 %s 个解释器，用时 %.1f s%s：',
+            ' (deep search)': '（深度搜索）',
+            '[ok]   ': '[可用] ',
+            '[skip] ': '[跳过] ',
+            // measuring
+            'could not read tile at (%s, %s)': '无法读取位于 (%s, %s) 的分块',
+            'preparing tile at (%s, %s): %s: %s': '准备位于 (%s, %s) 的分块时出错：%s: %s',
+            'addIntensityMeasurements returned no measurements': 'addIntensityMeasurements 没有返回任何测量值',
+            'measuring a cell: %s: %s': '测量细胞时出错：%s: %s',
+            'tile failed: %s': '分块处理失败：%s',
+            // controls
+            'Open an image before running this script.': '请先打开一张图像再运行此脚本。',
+            '(none)': '（无）',
+            'Use GPU': '使用 GPU',
+            'Measure intensities after segmenting': '分割后测量强度',
+            'Replace cells already in the region': '替换区域内已有的细胞',
+            '0 = keep the outlines as Cellpose returned them. The cells will have no nucleus, so only whole-object intensities can be measured.': '0 = 保留 Cellpose 返回的轮廓。这些细胞没有细胞核，只能测量整个对象的强度。',
+            ' (%.2f µm)': '（%.2f µm）',
+            'max cell/nucleus is 1, so that cap is off and the whole distance is applied.': '细胞/细胞核最大比为 1，不设上限，按设定距离完整扩展。',
+            'max cell/nucleus %.1f allows at most %.1f px of growth on a %.0f px nucleus, so the expansion is limited to %.1f px and the %s px asked for is not reached. Raise max cell/nucleus, or set it to 1 to switch the cap off.': '细胞/细胞核最大比为 %.1f 时，最多只能扩展 %.1f px（细胞核 %.0f px），因此扩展被限制在 %.1f px，达不到设定的 %s px。请调高细胞/细胞核最大比，或设为 1 取消此上限。',
+            'max cell/nucleus %.1f allows up to %.1f px of growth on a %.0f px nucleus, so it does not limit this expansion.': '细胞/细胞核最大比为 %.1f 时，最多可扩展 %.1f px（细胞核 %.0f px），不会限制本次扩展。',
+            'max cell/nucleus %.1f caps growth at %.0f%% of each nucleus\'s own radius, and with diameter 0 that radius is whatever Cellpose estimates per nucleus, so the limit cannot be shown as a fixed number of pixels. Set it to 1 to switch the cap off.': '细胞/细胞核最大比 %.1f 把扩展上限设为每个细胞核自身半径的 %.0f%%；直径为 0 时，半径由 Cellpose 对每个细胞核分别估计，因此无法换算成固定的像素数。设为 1 可取消此上限。',
+            'Each nucleus grows by %s px%s, clipped so neighbouring cells do not overlap. Nucleus and cytoplasm are then measured separately, and the Phenotype Caller can gate each marker on whichever compartment suits it. %s': '每个细胞核向外扩展 %s px%s，并经过裁剪，相邻细胞互不重叠。之后细胞核和细胞质分开测量，表型判定可为每个 marker 选择合适的区室设门。%s',
+            'cellpose %s ignores the channel flags, so only the nucleus channel is used': 'cellpose %s 不使用通道参数，因此只用细胞核通道',
+            'Preview on current view': '在当前视野预览',
+            'Measure existing cells': '测量已有细胞',
+            'Segment selected region (or whole image)': '分割所选区域（或整张图）',
+            'Rescan': '重新扫描',
+            'Search project folders…': '搜索项目文件夹…',
+            'model': '模型',
+            'diameter': '直径',
+            'flow': 'flow 阈值',
+            'cellprob': 'cellprob 阈值',
+            'cytoplasm expansion (px)': '细胞质扩展（px）',
+            'max cell/nucleus': '细胞/细胞核最大比',
+            'size': '大小',
+            'tile': '分块',
+            'Adds intensities to cells that are already here, without segmenting again': '为已有细胞补测强度，不重新分割',
+            '1. Python environment': '1. Python 环境',
+            '2. Channels': '2. 通道',
+            'Nucleus:': '细胞核：',
+            'Cytoplasm:': '细胞质：',
+            '3. Parameters': '3. 参数',
+            'Diameter 0 lets Cellpose estimate it. Check on a preview before running the whole image.': '直径设为 0 时由 Cellpose 自动估计。请先在预览上确认，再对整张图运行。',
+            '4. Run': '4. 运行',
+            'Log': '日志',
+            // segmentation run
+            'Select a usable Python environment first.': '请先选择一个可用的 Python 环境。',
+            'Choose at least a nucleus channel.': '请至少选择一个细胞核通道。',
+            'Preview: region %sx%s at (%s, %s)': '预览：区域 %sx%s，位于 (%s, %s)',
+            'Full run: region %sx%s at (%s, %s)': '完整运行：区域 %sx%s，位于 (%s, %s)',
+            'Step 1/4 — cutting %s tile(s) of up to %s px (%s px margin)': '步骤 1/4 — 切分为 %s 个分块，每块最大 %s px（重叠边距 %s px）',
+            'Writing tiles %s/%s': '正在写出分块 %s/%s',
+            '  wrote %s PNG (%.1f MB total)': '  已写出 %s 个 PNG（共 %.1f MB）',
+            'Step 2/4 — running Cellpose (%s)': '步骤 2/4 — 运行 Cellpose（%s）',
+            'Cellpose is running…': 'Cellpose 正在运行…',
+            '  Cellpose finished in %.0f s': '  Cellpose 运行完毕，用时 %.0f s',
+            '  cellpose exited with code %s': '  cellpose 已退出，返回码 %s',
+            'Cellpose failed (exit %s)': 'Cellpose 运行失败（返回码 %s）',
+            'Cellpose ran out of system memory (RAM, not GPU memory).': 'Cellpose 系统内存不足（是内存 RAM，不是显存）。',
+            'This is usually QuPath rather than Cellpose: the JVM is capped at half\nthe machine\'s RAM and never releases what it has taken, so a long\nsession starves the Cellpose process.': '这通常是 QuPath 而不是 Cellpose 造成的：JVM 最多占用本机一半内存，占用后不会释放，所以 QuPath 运行久了，Cellpose 进程就分不到内存。',
+            'Save the project, restart QuPath, and run this first. Lowering the tile\nsize also reduces what Cellpose needs per image.': '请保存项目，重启 QuPath，然后先运行这一步。调小分块大小也能降低 Cellpose 每张图所需的内存。',
+            'Cellpose ran out of GPU memory.': 'Cellpose 显存不足。',
+            'Lower the tile size, or untick Use GPU to fall back to the CPU.': '请调小分块大小，或取消勾选“使用 GPU”改用 CPU。',
+            'Cellpose failed (exit %s). See the log.': 'Cellpose 运行失败（返回码 %s）。详见日志。',
+            'Step 3/4 — reading masks and measuring intensities': '步骤 3/4 — 读取掩膜并测量强度',
+            'tile %s: %s': '分块 %s：%s',
+            'Processing tiles %s/%s': '正在处理分块 %s/%s',
+            'Growing nuclei into cells…': '正在将细胞核扩展为细胞…',
+            '  grew %s nuclei into %s cells by %.1f px in %.1f s': '  已将 %s 个细胞核扩展为 %s 个细胞，扩展 %.1f px，用时 %.1f s',
+            '  ! %s nuclei could not be expanded and were dropped': '  ! %s 个细胞核无法扩展，已舍弃',
+            'Measuring nucleus and cytoplasm…': '正在测量细胞核和细胞质…',
+            'Measuring compartments, tile %s/%s': '正在测量各区室，分块 %s/%s',
+            '  measured intensities on %s cells': '  已测量 %s 个细胞的强度',
+            '  measured intensities on %s of %s cells': '  已测量 %s 个细胞的强度（共 %s 个）',
+            'Segmentation worked, but measuring intensities failed:': '分割成功，但测量强度失败：',
+            'The cells were still added. See the log for detail.': '细胞仍已添加。详见日志。',
+            '  dropped %s cells outside the selected annotation': '  舍弃了所选标注之外的 %s 个细胞',
+            '  %s cells in %.1f s (%s dropped as overlap duplicates)': '  共 %s 个细胞，用时 %.1f s（另有 %s 个重叠区重复细胞已舍弃）',
+            'Step 4/4 — adding cells to the image': '步骤 4/4 — 将细胞添加到图像',
+            'Cellpose ran but produced no cells. Try adjusting the diameter.': 'Cellpose 已运行，但没有得到任何细胞。请尝试调整直径。',
+            '  replaced %s cell(s) already in the region': '  替换了区域内已有的 %s 个细胞',
+            'Done — %s cells are in the image.': '完成 — 已向图像添加 %s 个细胞。',
+            'Done — %s cells': '完成 — %s 个细胞',
+            'Added %s cells from the preview region, replacing %s.': '已从预览区域添加 %s 个细胞，替换了原有的 %s 个。',
+            'Added %s cells from the preview region.': '已从预览区域添加 %s 个细胞。',
+            'Added %s cells, replacing %s.': '已添加 %s 个细胞，替换了原有的 %s 个。',
+            'Added %s cells.': '已添加 %s 个细胞。',
+            '  error: %s': '  错误：%s',
+            // measuring existing cells
+            'There are no cells in this image yet.': '这张图中还没有细胞。',
+            'Measuring %s existing cells…': '正在测量 %s 个已有细胞…',
+            '  %s have a nucleus, so nucleus, cytoplasm, membrane and whole cell are measured': '  其中 %s 个有细胞核，将分别测量细胞核、细胞质、细胞膜和整个细胞',
+            '  these are outlines without a nucleus, so only whole-object intensities are measured': '  这些是没有细胞核的轮廓，只测量整个对象的强度',
+            '  tile %s/%s, %s cells': '  分块 %s/%s，%s 个细胞',
+            'measured %s cells in %.1f s; %s of %s now carry measurements': '已测量 %s 个细胞，用时 %.1f s；%s / %s 个细胞现已带有测量值',
+            'No measurements could be added. See the log.': '未能添加任何测量值。详见日志。',
+            '%s of %s cells now carry intensity measurements.': '%s / %s 个细胞现已带有强度测量值。',
+    ]
+}
+
+
+// ---------------------------------------------------------------------------
 // Finding a usable Python
 // ---------------------------------------------------------------------------
 
@@ -280,7 +466,7 @@ class PythonFinder {
         def env = new PythonEnv(path: python)
         def (int rc, String ver) = run([python, '--version'], 15)
         if (rc != 0) {
-            env.problem = 'not runnable'
+            env.problem = I18n.t(Zh.M, 'not runnable')
             return env
         }
         env.pythonVersion = ver.trim().replaceAll(/^Python\s+/, '')
@@ -318,7 +504,8 @@ print("CPINFO|%d.%d|%s|%s" % (sys.version_info[0], sys.version_info[1], cp, cu))
         probeFile.delete()
         def line = out.readLines().find { it.startsWith('CPINFO|') }
         if (line == null) {
-            env.problem = out.contains('ModuleNotFoundError') ? 'cellpose not installed' : 'could not query packages'
+            env.problem = out.contains('ModuleNotFoundError') ? I18n.t(Zh.M, 'cellpose not installed')
+                    : I18n.t(Zh.M, 'could not query packages')
             return env
         }
         def fields = line.split('\\|', -1)
@@ -330,9 +517,10 @@ print("CPINFO|%d.%d|%s|%s" % (sys.version_info[0], sys.version_info[1], cp, cu))
             int major = parts[0] as Integer
             int minor = parts.size() > 1 ? parts[1] as Integer : 0
             if (major > 3 || (major == 3 && minor >= 13))
-                env.problem = "cellpose not installed, and Python ${major}.${minor} is newer than cellpose supports"
+                env.problem = I18n.t(Zh.M, 'cellpose not installed, and Python %s.%s is newer than cellpose supports',
+                        major, minor)
             else
-                env.problem = 'cellpose not installed'
+                env.problem = I18n.t(Zh.M, 'cellpose not installed')
             return env
         }
         env.cellposeVersion = cpVersion
@@ -360,7 +548,7 @@ print("CPINFO|%d.%d|%s|%s" % (sys.version_info[0], sys.version_info[1], cp, cu))
                 try {
                     envs.add(f.get(180, java.util.concurrent.TimeUnit.SECONDS))
                 } catch (Exception ignored) {
-                    envs.add(new PythonEnv(path: cands[i], problem: 'probe timed out'))
+                    envs.add(new PythonEnv(path: cands[i], problem: I18n.t(Zh.M, 'probe timed out')))
                 }
             }
             // One entry per distinct interpreter. The same python.exe is often
@@ -400,19 +588,20 @@ print("CPINFO|%d.%d|%s|%s" % (sys.version_info[0], sys.version_info[1], cp, cu))
             return ''
         def best = envs.find { it.pythonVersion && !(it.pythonVersion ==~ /^3\.1[3-9].*/) }
         def sb = new StringBuilder()
-        sb.append('No Python with Cellpose was found.\n\n')
+        sb.append(I18n.t(Zh.M, 'No Python with Cellpose was found.')).append('\n\n')
         if (best) {
-            sb.append("The most promising interpreter is:\n  ${best.path}  (Python ${best.pythonVersion})\n\n")
-            sb.append("Install Cellpose into it:\n  \"${best.path}\" -m pip install cellpose\n\n")
-            sb.append('For GPU, install a CUDA build of PyTorch first — see the Cellpose README.\n')
+            sb.append(I18n.t(Zh.M, 'The most promising interpreter is:'))
+                    .append("\n  ${best.path}  (Python ${best.pythonVersion})\n\n")
+            sb.append(I18n.t(Zh.M, 'Install Cellpose into it:'))
+                    .append("\n  \"${best.path}\" -m pip install cellpose\n\n")
+            sb.append(I18n.t(Zh.M, 'For GPU, install a CUDA build of PyTorch first — see the Cellpose README.')).append('\n')
         } else {
-            sb.append('Every interpreter found is Python 3.13 or newer, which Cellpose does not\n')
-            sb.append('support yet. Create an environment on Python 3.10-3.12, for example:\n')
+            sb.append(I18n.t(Zh.M, 'Every interpreter found is Python 3.13 or newer, which Cellpose does not\nsupport yet. Create an environment on Python 3.10-3.12, for example:')).append('\n')
             sb.append('  conda create -n cellpose python=3.11 -y\n')
             sb.append('  conda activate cellpose\n')
             sb.append('  pip install cellpose\n')
         }
-        sb.append('\nThen reopen this panel; the environment will be found automatically.')
+        sb.append('\n').append(I18n.t(Zh.M, 'Then reopen this panel; the environment will be found automatically.'))
         return sb.toString()
     }
 }
@@ -609,12 +798,13 @@ class CellposeRunner {
         try {
             def img = server.readRegion(tile)
             if (img == null) {
-                problems?.add("could not read tile at (${tile.getX()}, ${tile.getY()})".toString())
+                problems?.add(I18n.t(Zh.M, 'could not read tile at (%s, %s)', tile.getX(), tile.getY()))
                 return 0
             }
             wrapped = new WrappedBufferedImageServer('cellpose-tile', img, server.getMetadata().getChannels())
         } catch (Throwable t) {
-            problems?.add("preparing tile at (${tile.getX()}, ${tile.getY()}): ${t.getClass().getSimpleName()}: ${t.getMessage()}".toString())
+            problems?.add(I18n.t(Zh.M, 'preparing tile at (%s, %s): %s: %s', tile.getX(), tile.getY(),
+                    t.getClass().getSimpleName(), t.getMessage()))
             return 0
         }
         int done = 0
@@ -639,7 +829,7 @@ class CellposeRunner {
                     // Nothing was produced, which is the failure the user
                     // eventually sees as "the cells carry no intensity
                     // measurements". Report it rather than counting it as done.
-                    problems?.add('addIntensityMeasurements returned no measurements'.toString())
+                    problems?.add(I18n.t(Zh.M, 'addIntensityMeasurements returned no measurements'))
                     return done
                 }
                 cell.getMeasurementList().putAll(temp.getMeasurementList())
@@ -647,7 +837,7 @@ class CellposeRunner {
             } catch (Throwable t) {
                 // Report the first failure and stop; a per-cell error repeated
                 // thousands of times is never a different problem.
-                problems?.add("measuring a cell: ${t.getClass().getSimpleName()}: ${t.getMessage()}".toString())
+                problems?.add(I18n.t(Zh.M, 'measuring a cell: %s: %s', t.getClass().getSimpleName(), t.getMessage()))
                 return done
             }
         }
@@ -727,7 +917,7 @@ class CellposeRunner {
                 try {
                     it.get()
                 } catch (Exception ex) {
-                    safeProblems.add("tile failed: ${ex.getCause()?.getMessage() ?: ex.getMessage()}".toString())
+                    safeProblems.add(I18n.t(Zh.M, 'tile failed: %s', ex.getCause()?.getMessage() ?: ex.getMessage()))
                 }
             }
         } finally {
@@ -830,10 +1020,12 @@ class CellposeBridgePanel {
         // Entry checks
         // ---------------------------------------------------------------------------
 
+        def tr = { String en, Object... args -> I18n.t(Zh.M, en, args) }
+
         def qupath = gui
         def viewer = getCurrentViewer()
         if (viewer == null || viewer.getImageData() == null) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image before running this script.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Open an image before running this script.'))
             return
         }
 
@@ -847,12 +1039,12 @@ class CellposeBridgePanel {
         Platform.runLater {
 
             for (Window w : new ArrayList<Window>(Window.getWindows()))
-                if (w instanceof Stage && PANEL_TITLE == ((Stage) w).getTitle())
+                if (w instanceof Stage && (PANEL_TITLE == ((Stage) w).getTitle() || tr(PANEL_TITLE) == ((Stage) w).getTitle()))
                     ((Stage) w).close()
 
             def comboEnv = new ComboBox<PythonEnv>()
             comboEnv.setMaxWidth(Double.MAX_VALUE)
-            def labelEnv = new Label('Looking for a Python with Cellpose…')
+            def labelEnv = new Label(tr('Looking for a Python with Cellpose…'))
             labelEnv.setWrapText(true)
             def spinner = new ProgressIndicator()
             spinner.setPrefSize(18, 18)
@@ -870,6 +1062,9 @@ class CellposeBridgePanel {
             comboNucleus.getSelectionModel().select(
                     channelNames.find { it ==~ /(?i).*dapi.*/ } ?: (channelNames ? channelNames[0] : '(none)'))
             comboNucleus.setMaxWidth(Double.MAX_VALUE)
+            // '(none)' is compared in channelIndex, so only its display is translated
+            comboNucleus.setConverter([toString: { String s -> s == null ? '' : (s == '(none)' ? tr('(none)') : s) },
+                                       fromString: { String s -> s }] as javafx.util.StringConverter<String>)
 
             def labelCytoNote = new Label()
             labelCytoNote.setStyle('-fx-text-fill: #8a6d3b; -fx-font-size: 11px;')
@@ -882,6 +1077,8 @@ class CellposeBridgePanel {
             comboCyto.getItems().addAll(channelNames)
             comboCyto.getSelectionModel().select('(none)')
             comboCyto.setMaxWidth(Double.MAX_VALUE)
+            comboCyto.setConverter([toString: { String s -> s == null ? '' : (s == '(none)' ? tr('(none)') : s) },
+                                    fromString: { String s -> s }] as javafx.util.StringConverter<String>)
 
             // Populated from whichever environment is selected: v4 offers cpsam, v3 the cyto family
             def comboModel = new ComboBox<String>()
@@ -901,16 +1098,16 @@ class CellposeBridgePanel {
             spinProb.setEditable(true)
             spinProb.setPrefWidth(90)
 
-            def cbGpu = new CheckBox('Use GPU')
+            def cbGpu = new CheckBox(tr('Use GPU'))
 
             // Without this the cells have outlines but no intensities, and the
             // Phenotype Caller has nothing to threshold.
-            def cbMeasure = new CheckBox('Measure intensities after segmenting')
+            def cbMeasure = new CheckBox(tr('Measure intensities after segmenting'))
             cbMeasure.setSelected(true)
 
             // Segmenting the same region twice otherwise leaves two overlapping copies
             // of every cell, which reads as the count climbing with each run.
-            def cbReplace = new CheckBox('Replace cells already in the region')
+            def cbReplace = new CheckBox(tr('Replace cells already in the region'))
             cbReplace.setSelected(true)
 
             // On a nuclear channel Cellpose outlines nuclei, and a nucleus has no
@@ -939,37 +1136,31 @@ class CellposeBridgePanel {
             def describeExpand = {
                 double px = spinExpand.getValue() ?: 0d
                 if (px <= 0) {
-                    labelExpandNote.setText('0 = keep the outlines as Cellpose returned them. ' +
-                            'The cells will have no nucleus, so only whole-object intensities can be measured.')
+                    labelExpandNote.setText(tr('0 = keep the outlines as Cellpose returned them. The cells will have no nucleus, so only whole-object intensities can be measured.'))
                     return
                 }
                 def cal = server.getPixelCalibration()
                 String inMicrons = ''
                 if (cal != null && cal.hasPixelSizeMicrons())
-                    inMicrons = String.format(' (%.2f \u00b5m)', px * cal.getAveragedPixelSizeMicrons())
+                    inMicrons = tr(' (%.2f µm)', px * cal.getAveragedPixelSizeMicrons())
                 double scale = spinNucleusScale.getValue() ?: 1d
                 double diameter = spinDiameter.getValue() ?: 0d
                 String capNote
                 if (scale <= 1) {
-                    capNote = 'max cell/nucleus is 1, so that cap is off and the whole distance is applied.'
+                    capNote = tr('max cell/nucleus is 1, so that cap is off and the whole distance is applied.')
                 } else if (diameter > 0) {
                     double cap = (scale - 1) * diameter / 2
                     capNote = px > cap
-                            ? String.format('max cell/nucleus %.1f allows at most %.1f px of growth on a %.0f px ' +
-                                    'nucleus, so the expansion is limited to %.1f px and the %s px asked for is ' +
-                                    'not reached. Raise max cell/nucleus, or set it to 1 to switch the cap off.',
+                            ? tr('max cell/nucleus %.1f allows at most %.1f px of growth on a %.0f px nucleus, so the expansion is limited to %.1f px and the %s px asked for is not reached. Raise max cell/nucleus, or set it to 1 to switch the cap off.',
                                     scale, cap, diameter, cap, px)
-                            : String.format('max cell/nucleus %.1f allows up to %.1f px of growth on a %.0f px ' +
-                                    'nucleus, so it does not limit this expansion.', scale, cap, diameter)
+                            : tr('max cell/nucleus %.1f allows up to %.1f px of growth on a %.0f px nucleus, so it does not limit this expansion.',
+                                    scale, cap, diameter)
                 } else {
-                    capNote = String.format('max cell/nucleus %.1f caps growth at %.0f%% of each nucleus\'s own ' +
-                            'radius, and with diameter 0 that radius is whatever Cellpose estimates per nucleus, ' +
-                            'so the limit cannot be shown as a fixed number of pixels. Set it to 1 to switch the ' +
-                            'cap off.', scale, (scale - 1) * 100)
+                    capNote = tr('max cell/nucleus %.1f caps growth at %.0f%% of each nucleus\'s own radius, and with diameter 0 that radius is whatever Cellpose estimates per nucleus, so the limit cannot be shown as a fixed number of pixels. Set it to 1 to switch the cap off.',
+                            scale, (scale - 1) * 100)
                 }
-                labelExpandNote.setText("Each nucleus grows by ${px} px${inMicrons}, clipped so neighbouring cells " +
-                        'do not overlap. Nucleus and cytoplasm are then measured separately, and the Phenotype ' +
-                        'Caller can gate each marker on whichever compartment suits it. ' + capNote)
+                labelExpandNote.setText(tr('Each nucleus grows by %s px%s, clipped so neighbouring cells do not overlap. Nucleus and cytoplasm are then measured separately, and the Phenotype Caller can gate each marker on whichever compartment suits it. %s',
+                        px, inMicrons, capNote))
             }
             spinExpand.valueProperty().addListener({ o, ov, nv -> describeExpand() })
             spinNucleusScale.valueProperty().addListener({ o, ov, nv -> describeExpand() })
@@ -1033,7 +1224,7 @@ class CellposeBridgePanel {
                 boolean v3 = env.usesChannelFlags()
                 comboCyto.setDisable(!v3)
                 labelCytoNote.setText(v3 ? '' :
-                        "cellpose ${env.cellposeVersion} ignores the channel flags, so only the nucleus channel is used")
+                        tr('cellpose %s ignores the channel flags, so only the nucleus channel is used', env.cellposeVersion))
                 labelCytoNote.setVisible(!v3)
                 labelCytoNote.setManaged(!v3)
                 PythonFinder.remember(env.path)
@@ -1049,7 +1240,7 @@ class CellposeBridgePanel {
             // second pass the user asks for.
             def discover = { boolean deep ->
                 comboEnv.getItems().clear()
-                labelEnv.setText(deep ? 'Searching project folders…' : 'Looking for a Python with Cellpose…')
+                labelEnv.setText(deep ? tr('Searching project folders…') : tr('Looking for a Python with Cellpose…'))
                 spinner.setVisible(true); spinner.setManaged(true)
                 areaAdvice.setVisible(false); areaAdvice.setManaged(false)
                 Thread.start {
@@ -1062,19 +1253,20 @@ class CellposeBridgePanel {
                         if (usable) {
                             comboEnv.getSelectionModel().select(usable[0])
                             applyEnv(usable[0])
-                            labelEnv.setText("Found ${usable.size()} usable environment${usable.size() > 1 ? 's' : ''}" +
-                                    (usable[0].torchCuda ? '. GPU is available.' : '. No GPU detected, Cellpose will use the CPU.') +
-                                    (deep ? '' : '  If yours is missing, try Search project folders.'))
+                            labelEnv.setText((usable.size() > 1 ? tr('Found %s usable environments', usable.size())
+                                    : tr('Found %s usable environment', usable.size())) +
+                                    (usable[0].torchCuda ? tr('. GPU is available.') : tr('. No GPU detected, Cellpose will use the CPU.')) +
+                                    (deep ? '' : tr('  If yours is missing, try Search project folders.')))
                         } else {
-                            labelEnv.setText(deep ? 'No usable environment found anywhere.'
-                                    : 'None found in the usual places. Try Search project folders.')
+                            labelEnv.setText(deep ? tr('No usable environment found anywhere.')
+                                    : tr('None found in the usual places. Try Search project folders.'))
                             areaAdvice.setText(PythonFinder.advice(envs))
                             areaAdvice.setVisible(true); areaAdvice.setManaged(true)
                         }
                         spinner.setVisible(false); spinner.setManaged(false)
-                        say(String.format('Probed %d interpreters in %.1f s%s:', envs.size(), secs,
-                                deep ? ' (deep search)' : ''))
-                        envs.each { say('  ' + (it.usable ? '[ok]   ' : '[skip] ') + it.describe()) }
+                        say(tr('Probed %s interpreters in %.1f s%s:', envs.size(), secs,
+                                deep ? tr(' (deep search)') : ''))
+                        envs.each { say('  ' + (it.usable ? tr('[ok]   ') : tr('[skip] ')) + it.describe()) }
                     }
                 }
             }
@@ -1090,13 +1282,13 @@ class CellposeBridgePanel {
                 if (bridgeBusy.value) return
                 def env = comboEnv.getValue()
                 if (env == null || !env.usable) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select a usable Python environment first.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Select a usable Python environment first.'))
                     return
                 }
                 int nuc = channelIndex(comboNucleus)
                 int cyto = channelIndex(comboCyto)
                 if (nuc < 0 && cyto < 0) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Choose at least a nucleus channel.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Choose at least a nucleus channel.'))
                     return
                 }
 
@@ -1126,7 +1318,9 @@ class CellposeBridgePanel {
                                 0, 0, srv.getWidth(), srv.getHeight())
                 }
 
-                say("\n${previewOnly ? 'Preview' : 'Full run'}: region ${request.getWidth()}x${request.getHeight()} at (${request.getX()}, ${request.getY()})")
+                say('\n' + (previewOnly
+                        ? tr('Preview: region %sx%s at (%s, %s)', request.getWidth(), request.getHeight(), request.getX(), request.getY())
+                        : tr('Full run: region %sx%s at (%s, %s)', request.getWidth(), request.getHeight(), request.getX(), request.getY())))
 
                 bridgeBusy.value = true
                 Thread.start {
@@ -1137,24 +1331,24 @@ class CellposeBridgePanel {
                         int tileSize = spinTile.getValue()
                         int margin = Math.min(tileSize / 8 as int, 64)
                         def pairs = CellposeRunner.tilesAndCores(request, tileSize, margin)
-                        say("Step 1/4 — cutting ${pairs.size()} tile(s) of up to ${tileSize} px (${margin} px margin)")
+                        say(tr('Step 1/4 — cutting %s tile(s) of up to %s px (%s px margin)', pairs.size(), tileSize, margin))
 
                         // Every tile is written first and Cellpose runs once over the
                         // folder, so the model is loaded once rather than per tile.
                         pairs.eachWithIndex { pr, i ->
                             CellposeRunner.writeTile(srv, pr[0], cyto, nuc, dir, String.format('tile_%04d', i))
                             if ((i + 1) % 5 == 0 || i == pairs.size() - 1)
-                                setStatus("Writing tiles ${i + 1}/${pairs.size()}", i == pairs.size() - 1)
+                                setStatus(tr('Writing tiles %s/%s', i + 1, pairs.size()), i == pairs.size() - 1)
                         }
                         long written = dir.listFiles().sum { it.length() } ?: 0L
-                        say(String.format('  wrote %d PNG (%.1f MB total)', pairs.size(), written / 1048576.0))
+                        say(tr('  wrote %s PNG (%.1f MB total)', pairs.size(), written / 1048576.0))
 
                         def cmd = CellposeRunner.command(env.path, dir, comboModel.getValue(),
                                 spinDiameter.getValue(), cbGpu.isSelected(),
                                 spinFlow.getValue(), spinProb.getValue(), env.cellposeMajor)
-                        say("Step 2/4 — running Cellpose (${env.torchCuda && cbGpu.isSelected() ? 'GPU' : 'CPU'})")
+                        say(tr('Step 2/4 — running Cellpose (%s)', env.torchCuda && cbGpu.isSelected() ? 'GPU' : 'CPU'))
                         say('  ' + cmd.join(' '))
-                        setStatus('Cellpose is running…', true)
+                        setStatus(tr('Cellpose is running…'), true)
                         long t0 = System.currentTimeMillis()
                         // Stream Cellpose's own output so its progress bar is visible live.
                         // Once a traceback starts, everything is echoed: its frame lines
@@ -1178,10 +1372,10 @@ class CellposeBridgePanel {
                                 say('  | ' + t)
                         })
                         long ms = System.currentTimeMillis() - t0
-                        say(String.format('  Cellpose finished in %.0f s', ms / 1000.0))
+                        say(tr('  Cellpose finished in %.0f s', ms / 1000.0))
                         if (rc != 0) {
-                            say("  cellpose exited with code ${rc}")
-                            setStatus("Cellpose failed (exit ${rc})", true)
+                            say(tr('  cellpose exited with code %s', rc))
+                            setStatus(tr('Cellpose failed (exit %s)', rc), true)
 
                             // Two failures dominate here and they have opposite fixes, so
                             // they are told apart rather than both reported as "exit 1".
@@ -1193,21 +1387,18 @@ class CellposeBridgePanel {
                             // few MB while the GPU sits nearly empty.
                             String advice
                             if (out =~ /(?i)(MemoryError|Unable to allocate|cannot allocate memory)/)
-                                advice = 'Cellpose ran out of system memory (RAM, not GPU memory).\n\n' +
-                                        'This is usually QuPath rather than Cellpose: the JVM is capped at half\n' +
-                                        'the machine\'s RAM and never releases what it has taken, so a long\n' +
-                                        'session starves the Cellpose process.\n\n' +
-                                        'Save the project, restart QuPath, and run this first. Lowering the tile\n' +
-                                        'size also reduces what Cellpose needs per image.'
+                                advice = tr('Cellpose ran out of system memory (RAM, not GPU memory).') + '\n\n' +
+                                        tr('This is usually QuPath rather than Cellpose: the JVM is capped at half\nthe machine\'s RAM and never releases what it has taken, so a long\nsession starves the Cellpose process.') + '\n\n' +
+                                        tr('Save the project, restart QuPath, and run this first. Lowering the tile\nsize also reduces what Cellpose needs per image.')
                             else if (out =~ /(?i)(CUDA out of memory|CUBLAS_STATUS_ALLOC_FAILED)/)
-                                advice = 'Cellpose ran out of GPU memory.\n\n' +
-                                        'Lower the tile size, or untick Use GPU to fall back to the CPU.'
+                                advice = tr('Cellpose ran out of GPU memory.') + '\n\n' +
+                                        tr('Lower the tile size, or untick Use GPU to fall back to the CPU.')
                             else
-                                advice = "Cellpose failed (exit ${rc}). See the log."
-                            Platform.runLater { Dialogs.showErrorMessage(PANEL_TITLE, advice) }
+                                advice = tr('Cellpose failed (exit %s). See the log.', rc)
+                            Platform.runLater { Dialogs.showErrorMessage(tr(PANEL_TITLE), advice) }
                             return
                         }
-                        say("Step 3/4 — reading masks and measuring intensities")
+                        say(tr('Step 3/4 — reading masks and measuring intensities'))
 
                         // Each tile keeps only the cells whose centroid lies in its core,
                         // which partitions the region and so cannot double-count a cell
@@ -1268,11 +1459,11 @@ class CellposeBridgePanel {
                                 try {
                                     f.get()
                                 } catch (Exception ex) {
-                                    measureProblems.add("tile ${i}: ${ex.getCause()?.getMessage() ?: ex.getMessage()}".toString())
+                                    measureProblems.add(tr('tile %s: %s', i, ex.getCause()?.getMessage() ?: ex.getMessage()))
                                 }
                                 boolean last = i == futures.size() - 1
                                 if ((i + 1) % 3 == 0 || last)
-                                    setStatus("Processing tiles ${i + 1}/${futures.size()}", last)
+                                    setStatus(tr('Processing tiles %s/%s', i + 1, futures.size()), last)
                             }
                         } finally {
                             pool.shutdown()
@@ -1283,15 +1474,15 @@ class CellposeBridgePanel {
                         int dropped = droppedCount.get()
 
                         if (doExpand && !cells.isEmpty()) {
-                            setStatus('Growing nuclei into cells…', true)
+                            setStatus(tr('Growing nuclei into cells…'), true)
                             int nBefore = cells.size()
                             long te = System.currentTimeMillis()
                             def expanded = CellposeRunner.expandToCells(cells, expandPx, nucleusScale)
-                            say(String.format('  grew %d nuclei into %d cells by %.1f px in %.1f s',
+                            say(tr('  grew %s nuclei into %s cells by %.1f px in %.1f s',
                                     nBefore, expanded.size(), expandPx,
                                     (System.currentTimeMillis() - te) / 1000.0))
                             if (expanded.size() < nBefore)
-                                say("  ! ${nBefore - expanded.size()} nuclei could not be expanded and were dropped")
+                                say(tr('  ! %s nuclei could not be expanded and were dropped', nBefore - expanded.size()))
                             cells = expanded
 
                             // Only now can the cells outside the selected annotation go:
@@ -1311,39 +1502,39 @@ class CellposeBridgePanel {
                             }
 
                             if (doMeasure) {
-                                setStatus('Measuring nucleus and cytoplasm…', true)
+                                setStatus(tr('Measuring nucleus and cytoplasm…'), true)
                                 measuredCount.set(CellposeRunner.measureExisting(srv, cells, tileSize,
                                         measureProblems, CellposeRunner.MEASURE_COMPARTMENTS_CELL,
-                                        { i, total, done -> setStatus("Measuring compartments, tile ${i}/${total}") }))
+                                        { i, total, done -> setStatus(tr('Measuring compartments, tile %s/%s', i, total)) }))
                             }
                         }
                         int measured = measuredCount.get()
                         if (doMeasure) {
                             if (measureProblems.isEmpty())
-                                say("  measured intensities on ${measured} cells")
+                                say(tr('  measured intensities on %s cells', measured))
                             else {
-                                say("  measured intensities on ${measured} of ${cells.size()} cells")
+                                say(tr('  measured intensities on %s of %s cells', measured, cells.size()))
                                 measureProblems.unique().take(3).each { say('  ! ' + it) }
                                 Platform.runLater {
-                                    Dialogs.showErrorMessage(PANEL_TITLE,
-                                            'Segmentation worked, but measuring intensities failed:\n\n' +
+                                    Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                                            tr('Segmentation worked, but measuring intensities failed:') + '\n\n' +
                                                     measureProblems.unique().take(3).join('\n') +
-                                                    '\n\nThe cells were still added. See the log for detail.')
+                                                    '\n\n' + tr('The cells were still added. See the log for detail.'))
                                 }
                             }
                         }
                         int outside = outsideCount.get()
                         if (outside > 0)
-                            say("  dropped ${outside} cells outside the selected annotation")
-                        say(String.format('  %d cells in %.1f s (%d dropped as overlap duplicates)',
+                            say(tr('  dropped %s cells outside the selected annotation', outside))
+                        say(tr('  %s cells in %.1f s (%s dropped as overlap duplicates)',
                                 cells.size(), ms / 1000.0, dropped))
 
-                        say('Step 4/4 — adding cells to the image')
-                        setStatus('Step 4/4 — adding cells to the image', true)
+                        say(tr('Step 4/4 — adding cells to the image'))
+                        setStatus(tr('Step 4/4 — adding cells to the image'), true)
                         Platform.runLater {
                             if (cells.isEmpty()) {
-                                Dialogs.showErrorMessage(PANEL_TITLE,
-                                        'Cellpose ran but produced no cells. Try adjusting the diameter.')
+                                Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                                        tr('Cellpose ran but produced no cells. Try adjusting the diameter.'))
                                 return
                             }
                             def hierarchy = imageData.getHierarchy()
@@ -1377,18 +1568,23 @@ class CellposeBridgePanel {
                             hierarchy.fireHierarchyChangedEvent(hierarchy)
                             v.repaintEntireImage()
                             if (removed > 0)
-                                say("  replaced ${removed} cell(s) already in the region")
+                                say(tr('  replaced %s cell(s) already in the region', removed))
                             // The log otherwise just stops, with no way to tell a
                             // finished run from one that died partway through.
-                            say("Done — ${cells.size()} cells are in the image.")
-                            setStatus("Done — ${cells.size()} cells", true)
-                            Dialogs.showInfoNotification(PANEL_TITLE,
-                                    "Added ${cells.size()} cells${previewOnly ? ' from the preview region' : ''}" +
-                                            (removed > 0 ? ", replacing ${removed}" : '') + '.')
+                            say(tr('Done — %s cells are in the image.', cells.size()))
+                            setStatus(tr('Done — %s cells', cells.size()), true)
+                            String added
+                            if (previewOnly)
+                                added = removed > 0 ? tr('Added %s cells from the preview region, replacing %s.', cells.size(), removed)
+                                        : tr('Added %s cells from the preview region.', cells.size())
+                            else
+                                added = removed > 0 ? tr('Added %s cells, replacing %s.', cells.size(), removed)
+                                        : tr('Added %s cells.', cells.size())
+                            Dialogs.showInfoNotification(tr(PANEL_TITLE), added)
                         }
                     } catch (Exception ex) {
-                        say('  error: ' + ex.getMessage())
-                        Platform.runLater { Dialogs.showErrorMessage(PANEL_TITLE, ex) }
+                        say(tr('  error: %s', ex.getMessage()))
+                        Platform.runLater { Dialogs.showErrorMessage(tr(PANEL_TITLE), ex) }
                     } finally {
                         dir.listFiles()?.each { it.delete() }
                         dir.delete()
@@ -1399,9 +1595,9 @@ class CellposeBridgePanel {
                 }
             }
 
-            def btnPreview = new Button('Preview on current view')
+            def btnPreview = new Button(tr('Preview on current view'))
             btnPreview.setOnAction({ e -> runSegmentation(true) })
-            def btnMeasureExisting = new Button('Measure existing cells')
+            def btnMeasureExisting = new Button(tr('Measure existing cells'))
             btnMeasureExisting.setOnAction({ e ->
                 def v = getCurrentViewer()
                 def imageData = v?.getImageData()
@@ -1409,7 +1605,7 @@ class CellposeBridgePanel {
                     return
                 def existing = imageData.getHierarchy().getDetectionObjects()
                 if (existing.isEmpty()) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'There are no cells in this image yet.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('There are no cells in this image yet.'))
                     return
                 }
                 // Cells that already have a nucleus can be measured per compartment;
@@ -1419,10 +1615,10 @@ class CellposeBridgePanel {
                 def compartments = nWithNucleus > 0 ? CellposeRunner.MEASURE_COMPARTMENTS_CELL
                         : CellposeRunner.MEASURE_COMPARTMENTS
                 log.clear()
-                say("Measuring ${existing.size()} existing cells…")
+                say(tr('Measuring %s existing cells…', existing.size()))
                 say(nWithNucleus > 0
-                        ? "  ${nWithNucleus} have a nucleus, so nucleus, cytoplasm, membrane and whole cell are measured"
-                        : '  these are outlines without a nucleus, so only whole-object intensities are measured')
+                        ? tr('  %s have a nucleus, so nucleus, cytoplasm, membrane and whole cell are measured', nWithNucleus)
+                        : tr('  these are outlines without a nucleus, so only whole-object intensities are measured'))
                 btnMeasureExisting.setDisable(true)
                 Thread.start {
                     def problems = []
@@ -1431,13 +1627,13 @@ class CellposeBridgePanel {
                     try {
                         n = CellposeRunner.measureExisting(imageData.getServer(), existing,
                                 spinTile.getValue(), problems, compartments,
-                                { i, total, done -> if (i % 5 == 0 || i == total) say("  tile ${i}/${total}, ${done} cells") })
+                                { i, total, done -> if (i % 5 == 0 || i == total) say(tr('  tile %s/%s, %s cells', i, total, done)) })
                     } catch (Throwable t) {
                         problems.add("${t.getClass().getSimpleName()}: ${t.getMessage()}".toString())
                     }
                     double secs = (System.currentTimeMillis() - t0) / 1000.0
                     int measuredNow = existing.count { !it.getMeasurementList().getNames().isEmpty() }
-                    say(String.format('measured %d cells in %.1f s; %d of %d now carry measurements',
+                    say(tr('measured %s cells in %.1f s; %s of %s now carry measurements',
                             n, secs, measuredNow, existing.size()))
                     problems.unique().take(3).each { say('  ! ' + it) }
                     Platform.runLater {
@@ -1445,21 +1641,21 @@ class CellposeBridgePanel {
                         imageData.getHierarchy().fireObjectMeasurementsChangedEvent(
                                 imageData.getHierarchy(), new ArrayList<>(existing))
                         if (measuredNow == 0)
-                            Dialogs.showErrorMessage(PANEL_TITLE,
-                                    'No measurements could be added. See the log.')
+                            Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                                    tr('No measurements could be added. See the log.'))
                         else
-                            Dialogs.showInfoNotification(PANEL_TITLE,
-                                    "${measuredNow} of ${existing.size()} cells now carry intensity measurements.")
+                            Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                                    tr('%s of %s cells now carry intensity measurements.', measuredNow, existing.size()))
                     }
                 }
             })
 
-            def btnRun = new Button('Segment selected region (or whole image)')
+            def btnRun = new Button(tr('Segment selected region (or whole image)'))
             btnRun.setOnAction({ e -> runSegmentation(false) })
-            def btnRescan = new Button('Rescan')
+            def btnRescan = new Button(tr('Rescan'))
             btnRescan.setOnAction({ e -> log.clear(); discover(false) })
 
-            def btnDeep = new Button('Search project folders…')
+            def btnDeep = new Button(tr('Search project folders…'))
             btnDeep.setOnAction({ e -> log.clear(); discover(true) })
 
             // ---- layout ---------------------------------------------------------
@@ -1478,24 +1674,24 @@ class CellposeBridgePanel {
             envBox.setAlignment(Pos.CENTER_LEFT)
             HBox.setHgrow(comboEnv, Priority.ALWAYS)
 
-            def paramBox = new HBox(6, new Label('model'), comboModel,
-                    new Label('diameter'), spinDiameter,
-                    new Label('flow'), spinFlow,
-                    new Label('cellprob'), spinProb, cbGpu)
+            def paramBox = new HBox(6, new Label(tr('model')), comboModel,
+                    new Label(tr('diameter')), spinDiameter,
+                    new Label(tr('flow')), spinFlow,
+                    new Label(tr('cellprob')), spinProb, cbGpu)
             paramBox.setAlignment(Pos.CENTER_LEFT)
 
             def measureBox = new HBox(12, cbMeasure, cbReplace)
             measureBox.setAlignment(Pos.CENTER_LEFT)
 
-            def expandBox = new HBox(6, new Label('cytoplasm expansion (px)'), spinExpand,
-                    new Label('max cell/nucleus'), spinNucleusScale)
+            def expandBox = new HBox(6, new Label(tr('cytoplasm expansion (px)')), spinExpand,
+                    new Label(tr('max cell/nucleus')), spinNucleusScale)
             expandBox.setAlignment(Pos.CENTER_LEFT)
 
-            def actions = new HBox(8, btnPreview, new Label('size'), spinPreview,
+            def actions = new HBox(8, btnPreview, new Label(tr('size')), spinPreview,
                     new Separator(javafx.geometry.Orientation.VERTICAL), btnRun,
-                    new Label('tile'), spinTile)
+                    new Label(tr('tile')), spinTile)
             def actions2 = new HBox(8, btnMeasureExisting,
-                    new Label('Adds intensities to cells that are already here, without segmenting again'))
+                    new Label(tr('Adds intensities to cells that are already here, without segmenting again')))
             actions2.setAlignment(Pos.CENTER_LEFT)
             actions.setAlignment(Pos.CENTER_LEFT)
 
@@ -1506,29 +1702,29 @@ class CellposeBridgePanel {
             def controls = new VBox(10)
             controls.setPadding(new Insets(12))
             controls.getChildren().addAll(
-                    new Label('1. Python environment'),
+                    new Label(tr('1. Python environment')),
                     envHeader, envBox, areaAdvice,
                     new Separator(),
-                    new Label('2. Channels'),
-                    row('Nucleus:', comboNucleus),
-                    row('Cytoplasm:', comboCyto),
+                    new Label(tr('2. Channels')),
+                    row(tr('Nucleus:'), comboNucleus),
+                    row(tr('Cytoplasm:'), comboCyto),
                     labelCytoNote,
                     new Separator(),
-                    new Label('3. Parameters'),
+                    new Label(tr('3. Parameters')),
                     paramBox,
                     measureBox,
                     expandBox,
                     labelExpandNote,
-                    new Label('Diameter 0 lets Cellpose estimate it. Check on a preview before running the whole image.'),
+                    new Label(tr('Diameter 0 lets Cellpose estimate it. Check on a preview before running the whole image.')),
                     new Separator(),
-                    new Label('4. Run'),
+                    new Label(tr('4. Run')),
                     actions,
                     actions2
             )
             def controlsScroll = new ScrollPane(controls)
             controlsScroll.setFitToWidth(true)
 
-            def logHeader = new HBox(8, new Label('Log'), labelProgress)
+            def logHeader = new HBox(8, new Label(tr('Log')), labelProgress)
             logHeader.setAlignment(Pos.CENTER_LEFT)
             def logBox = new VBox(4, logHeader, log)
             logBox.setPadding(new Insets(6, 12, 12, 12))
@@ -1540,7 +1736,7 @@ class CellposeBridgePanel {
             split.setDividerPositions(0.62)
 
             def stage = new Stage()
-            stage.setTitle(PANEL_TITLE)
+            stage.setTitle(tr(PANEL_TITLE))
             stage.initOwner(qupath.getStage())
             stage.setScene(new Scene(split, 900, 940))
             if (present != null) present(stage, { bridgeBusy.value || btnMeasureExisting.isDisabled() })

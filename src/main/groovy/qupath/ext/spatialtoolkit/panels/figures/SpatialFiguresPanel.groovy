@@ -68,6 +68,267 @@ import qupath.lib.gui.QuPathGUI
 
 
 // ---------------------------------------------------------------------------
+// Language: English or Chinese. One preference shared by every tool in this
+// toolkit and by the extension, so switching it in one place switches all.
+//
+// Duplicated verbatim in each script (canonical copy: tools/i18n/I18n.groovy);
+// tools/check_i18n.py fails if a copy drifts.
+// ---------------------------------------------------------------------------
+
+class I18n {
+
+    static final String NODE = 'qupath/spatial-toolkit'
+    static final String KEY = 'language'
+
+    /**
+     * 'zh' or 'en'. Not set yet: Chinese when the operating system's language
+     * is Chinese. Read from user.language, which the JVM takes from the system
+     * at start-up; QuPath may change the default Locale for number formatting.
+     */
+    static String lang() {
+        String v = null
+        try {
+            v = java.util.prefs.Preferences.userRoot().node(NODE).get(KEY, null)
+        } catch (Throwable ignored) {
+        }
+        if (v == 'zh' || v == 'en')
+            return v
+        String sys = System.getProperty('user.language') ?: Locale.getDefault().getLanguage()
+        return sys == 'zh' ? 'zh' : 'en'
+    }
+
+    static void setLang(String v) {
+        java.util.prefs.Preferences.userRoot().node(NODE).put(KEY, v == 'zh' ? 'zh' : 'en')
+    }
+
+    static boolean zh() {
+        return lang() == 'zh'
+    }
+
+    /**
+     * The text to show for an English source string: its Chinese entry when the
+     * language is Chinese, otherwise the English itself. A missing entry falls
+     * back to English, so an untranslated string is never an error. Arguments
+     * fill %s placeholders after translation; with arguments, a literal percent
+     * sign must be written %%.
+     */
+    static String t(Map<String, String> table, String en, Object... args) {
+        String s = en
+        if (table != null && zh() && table.get(en) != null)
+            s = table.get(en)
+        if (args == null || args.length == 0)
+            return s
+        return String.format(Locale.ROOT, s, args)
+    }
+}
+
+
+class Zh {
+    static final Map<String, String> M = [
+        'Spatial figures': '空间作图',
+        // PhenotypeSelector (shared class)
+        'Click a marker to cycle:  ✓ positive  →  – negative  →  blank (any)': '点击 marker 循环切换：✓ 阳性 → – 阴性 → 空白（不限）',
+        'Phenotype %s': '表型 %s',
+        '+  Add phenotype': '+  添加表型',
+        '(nothing selected)': '（未选择）',
+        'Phenotype %s duplicates an earlier row and was skipped.': '表型 %s 与前面的行重复，已跳过。',
+        'Phenotype %s has nothing selected.': '表型 %s 没有选择任何 marker。',
+        // Python environment (ScimapEnv / ScimapFinder)
+        'present': '已安装',
+        'not runnable': '无法运行',
+        'could not query packages': '无法查询已安装的包',
+        'scimap not installed': '未安装 scimap',
+        'probe timed out': '检测超时',
+        'No Python with scimap was found by the automatic scan.\n\n': '自动扫描没有找到装有 scimap 的 Python。\n\n',
+        'If scimap lives in a uv / project venv, click … and pick that environment\'s\n': '如果 scimap 装在 uv / 项目 venv 中，请点 … 并选择该环境的\n',
+        'python.exe (usually …\\\\.venv\\\\Scripts\\\\python.exe), or the .venv folder itself.\n\n': 'python.exe（通常是 …\\\\.venv\\\\Scripts\\\\python.exe），或直接选择 .venv 文件夹。\n\n',
+        'Install with uv (preferred for uv venvs) or pip:\n': '用 uv（uv venv 推荐）或 pip 安装：\n',
+        '  # or:  python -m pip install …\n\n': '  # 或：python -m pip install …\n\n',
+        'Most promising interpreter so far:\n  %s\n\n': '目前最合适的解释器：\n  %s\n\n',
+        'Distance and Proportion tabs do not need Python.': '“距离”和“比例”标签页不需要 Python。',
+        // Entry checks
+        'Open an image before running this script.': '请先打开一张图像再运行此脚本。',
+        'This image has no pixel size in microns.\nSet it in the Image tab first.': '这张图像没有以微米为单位的像素尺寸。\n请先在 Image 标签页中设置。',
+        'No detections found. Run cell detection first.': '没有找到检测对象。请先运行细胞检测。',
+        // Scope bar
+        'Scope: whole image': '范围：整张图',
+        'Scope: whole image (%s cells)': '范围：整张图（%s 个细胞）',
+        'Scope: %s': '范围：%s',
+        'Follow selection': '跟随选择',
+        'Refresh from selection': '按当前选择刷新',
+        'Follow selection (above) links Data export / Distance / Proportion to annotations clicked in QuPath. Data / Distance / Proportion need no Python; Cluster needs scimap.': '勾选上方的“跟随选择”后，数据导出、距离和比例会跟随 QuPath 中点选的标注。数据、距离和比例不需要 Python；聚类需要 scimap。',
+        // Tabs
+        'Data': '数据',
+        'Distance': '距离',
+        'Proportion': '比例',
+        'Cluster (scimap)': '聚类（scimap）',
+        // Data tab
+        'Use': '使用',
+        'Marker': 'Marker',
+        'Compartment': '区室',
+        'Nucleus': '细胞核',
+        'Cytoplasm': '细胞质',
+        'Membrane': '细胞膜',
+        'Cell': '细胞',
+        'Whole object': '整个对象',
+        '%s cells · %s markers': '%s 个细胞 · %s 个 marker',
+        ' · no intensity measurements (XY + classification only)': ' · 没有强度测量值（只有 XY 和分类）',
+        ' · no intensity for: %s': ' · 没有强度：%s',
+        '%s detections · pixel size %s µm': '%s 个检测对象 · 像素尺寸 %s µm',
+        '%s scoped detections · %s whole-image detections · pixel size %s µm': '范围内 %s 个检测对象 · 整张图 %s 个检测对象 · 像素尺寸 %s µm',
+        'Select at least one marker.': '请至少选择一个 marker。',
+        'Export cell table CSV': '导出细胞表 CSV',
+        'Export only cells in the current Scope shown above; whole image when Scope is empty.': '只导出上方当前范围内的细胞；范围为空时导出整张图。',
+        'The current Scope contains no cells.': '当前范围内没有细胞。',
+        'Save cell table': '保存细胞表',
+        'whole image': '整张图',
+        'current annotation scope': '当前标注范围',
+        'Saved %s rows from %s to %s': '已从%s导出 %s 行到 %s',
+        'Load thresholds CSV…': '加载阈值 CSV…',
+        'Find from project': '从项目中查找',
+        'No thresholds loaded.': '未加载阈值。',
+        'Thresholds: %s (%s)': '阈值：%s（%s）',
+        'manual': '手动',
+        'project': '项目',
+        'auto': '自动',
+        'Load Phenotype Caller thresholds': '加载表型判定的阈值',
+        'No phenotype_thresholds.csv found.\n\nIn Phenotype Caller, set thresholds and click Apply classifications —\nit auto-saves next to the project image entry. Or use Load thresholds CSV…': '没有找到 phenotype_thresholds.csv。\n\n请在表型判定中设置阈值并点击“应用分类”，\n阈值会自动保存在项目图像条目旁边。也可以点“加载阈值 CSV…”。',
+        'Loaded %s': '已加载 %s',
+        'No thresholds yet — run Phenotype Caller → Apply (auto-saves), or Load CSV…': '还没有阈值：请在表型判定中点击“应用分类”（会自动保存），或加载 CSV…',
+        'No intensity measurements found — export will still include XY and classification.': '没有找到强度测量值，导出仍会包含 XY 坐标和分类。',
+        'Intensity measurements detected. Default compartment: %s.': '已检测到强度测量值。默认区室：%s。',
+        // Distance tab
+        'Source (A):': '起点（A）：',
+        'Target (B):': '终点（B）：',
+        'Show cumulative (ECDF)': '显示累积分布（ECDF）',
+        'Distance (µm)': '距离（µm）',
+        'Count': '计数',
+        'Nearest-neighbour distance distribution': '最近邻距离分布',
+        'Select two different phenotypes.': '请选择两个不同的表型。',
+        'Source and target must differ.': '起点和终点必须不同。',
+        '%s annotation(s)': '%s 个标注',
+        'Computing…': '计算中…',
+        'Stopped.': '已停止。',
+        'Compute failed: %s': '计算失败：%s',
+        'Matched A=%s, B=%s in %s. Nothing to plot.': '匹配到 A=%s，B=%s（%s），没有可绘制的数据。',
+        'A=%s, B=%s, no pairs within limit.': 'A=%s，B=%s，限定距离内没有配对。',
+        'Histogram': '直方图',
+        'Cumulative fraction': '累积比例',
+        '%s → %s · A=%s B=%s links=%s · median %.1f µm · max %.1f µm · %s': '%s → %s · A=%s B=%s 连线=%s · 中位数 %.1f µm · 最大 %.1f µm · %s',
+        'Export PNG': '导出 PNG',
+        'Save distance figure': '保存距离图',
+        'Saved %s': '已保存 %s',
+        'Export distances CSV': '导出距离 CSV',
+        'Compute a distance distribution first.': '请先计算距离分布。',
+        'Save distances': '保存距离',
+        'Saved %s rows': '已保存 %s 行',
+        'Max distance µm (0=none):': '最大距离 µm（0=不限）：',
+        'Bins:': '分箱数：',
+        // Proportion tab
+        'Each column is one annotation from the scope bar above. Phenotypes stack to 100%; a cell matching several rows is counted in the first match only. Select multiple annotations in QuPath (Ctrl/Cmd-click) to compare them side by side.': '每一列对应上方范围栏中的一个标注。各表型堆叠为 100%；同时匹配多行的细胞只计入第一个匹配的表型。在 QuPath 中选择多个标注（Ctrl/Cmd 点击）即可并排比较。',
+        'Annotation': '标注',
+        '%s of cells': '细胞占比（%s）',
+        'Proportion analysis': '比例分析',
+        'Add at least one phenotype.': '请至少添加一个表型。',
+        'Whole image': '整张图',
+        'Other': '其他',
+        '%s column(s) · %s cells total · phenotypes stacked to 100%%': '%s 列 · 共 %s 个细胞 · 表型堆叠为 100%%',
+        ' · %s empty annotation(s)': ' · %s 个空标注',
+        ' · select annotations above to compare regions': ' · 在上方选择标注以比较不同区域',
+        'Save proportion figure': '保存比例图',
+        'Export CSV': '导出 CSV',
+        'Nothing to export yet.': '还没有可导出的内容。',
+        'Save proportions': '保存比例数据',
+        // Cluster tab: Python
+        'Find Python / scimap': '查找 Python / scimap',
+        'Pick a python.exe, or a .venv / project folder that contains one.\nUse this when scimap is in a uv venv the automatic scan misses.': '选择 python.exe，或包含它的 .venv / 项目文件夹。\nscimap 装在自动扫描找不到的 uv venv 中时用这个。',
+        'Portable runtime: unzip spatial-toolkit-python into %s and it is picked up automatically. Otherwise Find Python scans conda/uv/PATH; for a project uv venv, click … and select its python.exe.': '便携运行环境：把 spatial-toolkit-python 解压到 %s，即可自动识别。否则点“查找 Python”扫描 conda/uv/PATH；如果是项目中的 uv venv，请点 … 并选择其中的 python.exe。',
+        'Selected: %s': '已选择：%s',
+        'Ready: %s': '就绪：%s',
+        'Selected, but unusable: %s\nInstall scimap into this uv/venv with:\n  uv pip install --python "%s" scimap scanpy anndata matplotlib pandas numpy': '已选择，但无法使用：%s\n用以下命令把 scimap 装到这个 uv/venv：\n  uv pip install --python "%s" scimap scanpy anndata matplotlib pandas numpy',
+        'Checking %s …': '正在检查 %s …',
+        'Found %s, but it cannot run scimap: %s': '找到 %s，但无法运行 scimap：%s',
+        'Scanning interpreters…': '正在扫描 Python 解释器…',
+        'Select python.exe from your scimap / uv venv': '选择 scimap / uv venv 中的 python.exe',
+        'Python executable': 'Python 可执行文件',
+        'All files': '所有文件',
+        'Or select a .venv / project folder': '或者选择 .venv / 项目文件夹',
+        'That file is not a Python interpreter.\n\nPick …\\\\.venv\\\\Scripts\\\\python.exe': '这个文件不是 Python 解释器。\n\n请选择 …\\\\.venv\\\\Scripts\\\\python.exe',
+        'Probing %s…': '正在检测 %s…',
+        // Cluster tab: options
+        'phenotype': '表型',
+        'classification': '分类',
+        'Only for classification mode: merge QuPath combo classes smaller than this into Other.\n0 = keep every combination.': '仅用于“分类”模式：细胞数少于此值的 QuPath 组合分类合并为 Other。\n0 = 保留所有组合。',
+        'Rescale intensities with thresholds': '用阈值缩放强度',
+        'Interaction matrix': '相互作用矩阵',
+        'Write cluster and UMAP to measurements': '将聚类和 UMAP 写入测量值',
+        '\'%s\' on every cell, plus \'%s\' / \'%s\' when UMAP is ticked. The Phenotype viewer plots these.': '在每个细胞上写入“%s”，勾选 UMAP 时另写入“%s” / “%s”。表型查看器会绘制这些测量值。',
+        'Label source:': '标签来源：',
+        'Min cells/class:': '每类最少细胞数：',
+        'Leiden res:': 'Leiden 分辨率：',
+        'Interaction radius µm:': '相互作用半径 µm：',
+        'phenotype = your marker rules (recommended). classification = QuPath combo classes. leiden = unsupervised.': '表型 = 你定义的 marker 规则（推荐）。分类 = QuPath 组合分类。leiden = 无监督聚类。',
+        'Cells:': '细胞：',
+        'Previews': '预览',
+        // Cluster tab: phenotype rules
+        'Each row is one cell type. Click a marker to cycle  ✓ positive  →  – negative  →  blank (ignore). Re-gated from intensity using Phenotype Caller thresholds (Data tab). Cells matching no row become Other.': '每行是一种细胞类型。点击 marker 循环切换：✓ 阳性 → – 阴性 → 空白（忽略）。按表型判定的阈值（数据标签页）从强度重新划门。不匹配任何行的细胞归为 Other。',
+        '(any cell)': '（任意细胞）',
+        'Type name': '输入名称',
+        'Name': '名称',
+        'Select markers on the Data tab first.': '请先在“数据”标签页中选择 marker。',
+        'Filled %s starter type(s). Cells matching none become Other after Run.': '已填入 %s 个初始类型。运行后不匹配任何类型的细胞归为 Other。',
+        'Imported %s phenotype(s) from the image\'s classifications. Rename or tweak markers as needed.': '已从图像的分类导入 %s 个表型。可按需重命名或调整 marker。',
+        'Fill starter template': '填入初始模板',
+        'Import phenotypes': '导入表型',
+        'Pre-fill one row per phenotype already in the image classifications.': '按图像现有分类中的每个表型预填一行。',
+        '+ Add type': '+ 添加类型',
+        'Export rules CSV': '导出规则 CSV',
+        'Add at least one named type.': '请至少添加一个已命名的类型。',
+        'Save phenotype_workflow.csv': '保存 phenotype_workflow.csv',
+        'Saved %s rules': '已保存 %s 条规则',
+        'Import rules CSV': '导入规则 CSV',
+        'Load phenotype_workflow.csv': '加载 phenotype_workflow.csv',
+        'Loaded %s rules': '已加载 %s 条规则',
+        // Cluster tab: run
+        'All cells': '全部细胞',
+        'Selected annotation': '选中的标注',
+        'Which cells scimap runs on. "Selected annotation" uses the annotation(s) selected in the viewer.': 'scimap 处理哪些细胞。“选中的标注”使用视图中选中的标注。',
+        'Run scimap figures': '运行 scimap 出图',
+        'Stop': '停止',
+        'Open output folder': '打开输出文件夹',
+        'Idle.': '空闲。',
+        'Running…': '运行中…',
+        'starting': '启动中',
+        'Select a usable Python with scimap first.': '请先选择一个装有 scimap 且可用的 Python。',
+        'Label source is phenotype, but no types are defined.\n\nClick Fill starter template or Import phenotypes, then name each row and set its markers (✓ positive / – negative).': '标签来源是“表型”，但还没有定义任何类型。\n\n请点击“填入初始模板”或“导入表型”，然后为每行命名并设置 marker（✓ 阳性 / – 阴性）。',
+        'Phenotype mode needs thresholds from Phenotype Caller.\n\n1) Phenotype Caller → set gates → Apply classifications\n   (auto-saves phenotype_thresholds.csv next to the image entry)\n2) Data tab → Find from project (or reopen this panel to auto-load)\n3) Keep “Rescale intensities with thresholds” checked\n\nOr Load thresholds CSV… if you already have one.': '“表型”模式需要表型判定中的阈值。\n\n1) 表型判定 → 设置门 → 应用分类\n   （会自动把 phenotype_thresholds.csv 保存到图像条目旁边）\n2) 数据标签页 → 从项目中查找（或重新打开本面板自动加载）\n3) 保持勾选“用阈值缩放强度”\n\n如果已有阈值文件，也可以点“加载阈值 CSV…”。',
+        'Phenotype mode needs “Rescale intensities with thresholds” checked,\notherwise almost every cell looks marker-positive at gate 0.5.': '“表型”模式需要勾选“用阈值缩放强度”，\n否则在门值 0.5 下几乎所有细胞都会显示为 marker 阳性。',
+        'Locate scimap_run.py (ships next to this script)': '找到 scimap_run.py（与本脚本放在一起）',
+        'Choose output folder for figures': '选择图表的输出文件夹',
+        'No annotation selected (or it has no cells). Select one, or choose "All cells".': '没有选中标注（或标注内没有细胞）。请选择一个标注，或改选“全部细胞”。',
+        'Work dir: %s': '工作目录：%s',
+        'Output: %s': '输出：%s',
+        'Python: %s': 'Python：%s',
+        'Method: %s': '方法：%s',
+        ' (%s rules)': '（%s 条规则）',
+        'Exit code: %s': '退出码：%s',
+        'Stopped after %s.': '运行 %s 后已停止。',
+        '✓ Done in %s — figures in %s (Open output folder).': '✓ 完成，用时 %s，图表保存在 %s（打开输出文件夹）。',
+        '✗ Failed (exit %s) after %s — see log below.': '✗ 失败（退出码 %s），用时 %s，请查看下方日志。',
+        'Wrote \'%s\' on %s cells (ordinal 1..%s).': '已写入“%s”，共 %s 个细胞（序号 1..%s）。',
+        'Wrote UMAP (\'%s\', \'%s\') on %s cells — open Phenotyping → Phenotype viewer → Plot: UMAP.': '已写入 UMAP（“%s”、“%s”），共 %s 个细胞。打开表型查看器并选择 UMAP 图即可查看。',
+        'Legend: %s': '图例：%s',
+        'Name phenotypes from heatmap.png / cluster_summary.csv — QuPath combo classes are often too fine-grained; rare ones are merged to Other when Min cells/class > 0.': '请根据 heatmap.png / cluster_summary.csv 为表型命名：QuPath 组合分类往往分得过细；“每类最少细胞数”大于 0 时，稀有分类会合并为 Other。',
+        'WARN|write-back failed: %s': 'WARN|写回失败：%s',
+        'Figures written to %s': '图表已写入 %s',
+        'scimap run failed (exit %s). See the log.': 'scimap 运行失败（退出码 %s）。请查看日志。',
+        'ERROR: %s': '错误：%s',
+        'Stopped or errored — see log.': '已停止或出错，请查看日志。',
+    ]
+}
+
+
+// ---------------------------------------------------------------------------
 // Phenotype parsing.
 //
 // Duplicated verbatim in the other tools of this toolkit, so each one stays a
@@ -189,7 +450,7 @@ class PhenotypeSelector {
         this.fixedLabels = fixedLabels
 
         def legend = new javafx.scene.control.Label(
-                'Click a marker to cycle:  ✓ positive  →  – negative  →  blank (any)')
+                I18n.t(Zh.M, 'Click a marker to cycle:  ✓ positive  →  – negative  →  blank (any)'))
         legend.setStyle('-fx-font-size: 10px; -fx-text-fill: #666;')
         warning.setStyle('-fx-font-size: 11px; -fx-text-fill: #c0392b;')
         warning.setWrapText(true)
@@ -198,7 +459,7 @@ class PhenotypeSelector {
         node.getChildren().add(rowsBox)
 
         if (allowAdd) {
-            def btnAdd = new javafx.scene.control.Button('+  Add phenotype')
+            def btnAdd = new javafx.scene.control.Button(I18n.t(Zh.M, '+  Add phenotype'))
             btnAdd.setOnAction({ e -> addRow(null); fireChange() })
             def box = new javafx.scene.layout.HBox(6, btnAdd)
             box.setAlignment(javafx.geometry.Pos.CENTER_LEFT)
@@ -265,8 +526,8 @@ class PhenotypeSelector {
 
     private void relabel() {
         rows.eachWithIndex { r, i ->
-            r.name.setText(allowAdd ? "Phenotype ${i + 1}" :
-                    (i < fixedLabels.size() ? fixedLabels[i] : "Phenotype ${i + 1}"))
+            r.name.setText(allowAdd ? I18n.t(Zh.M, 'Phenotype %s', i + 1) :
+                    (i < fixedLabels.size() ? fixedLabels[i] : I18n.t(Zh.M, 'Phenotype %s', i + 1)))
         }
     }
 
@@ -292,7 +553,7 @@ class PhenotypeSelector {
         def empties = []
         rows.eachWithIndex { r, i ->
             def e = exprOf(r)
-            r.expr.setText(e.isEmpty() ? '(nothing selected)' : e)
+            r.expr.setText(e.isEmpty() ? I18n.t(Zh.M, '(nothing selected)') : e)
             if (e.isEmpty()) {
                 empties.add(i + 1)
                 r.container.setStyle('')
@@ -308,9 +569,9 @@ class PhenotypeSelector {
         }
         def msgs = []
         if (!dupes.isEmpty())
-            msgs.add("Phenotype ${dupes.join(', ')} duplicates an earlier row and was skipped.")
+            msgs.add(I18n.t(Zh.M, 'Phenotype %s duplicates an earlier row and was skipped.', dupes.join(', ')))
         if (!empties.isEmpty() && empties.size() < rows.size())
-            msgs.add("Phenotype ${empties.join(', ')} has nothing selected.")
+            msgs.add(I18n.t(Zh.M, 'Phenotype %s has nothing selected.', empties.join(', ')))
         warning.setText(msgs.join('  '))
         return out
     }
@@ -510,8 +771,8 @@ class ScimapEnv {
 
     String describe() {
         if (usable)
-            return "${label()}   —   Python ${pythonVersion}, scimap ${scimapVersion}"
-        return "${label()}   —   Python ${pythonVersion ?: '?'}, ${problem}"
+            return "${label()}   —   Python ${pythonVersion}, scimap ${scimapVersion == 'present' ? I18n.t(Zh.M, 'present') : scimapVersion}"
+        return "${label()}   —   Python ${pythonVersion ?: '?'}, ${I18n.t(Zh.M, problem)}"
     }
 
     String toString() { describe() }
@@ -808,15 +1069,15 @@ print("SFINFO|%d.%d|%s" % (sys.version_info[0], sys.version_info[1], sm))
         if (envs.any { it.usable }) return ''
         def best = envs.find { it.pythonVersion }
         def sb = new StringBuilder()
-        sb.append('No Python with scimap was found by the automatic scan.\n\n')
-        sb.append('If scimap lives in a uv / project venv, click … and pick that environment\'s\n')
-        sb.append('python.exe (usually …\\\\.venv\\\\Scripts\\\\python.exe), or the .venv folder itself.\n\n')
-        sb.append('Install with uv (preferred for uv venvs) or pip:\n')
+        sb.append(I18n.t(Zh.M, 'No Python with scimap was found by the automatic scan.\n\n'))
+        sb.append(I18n.t(Zh.M, 'If scimap lives in a uv / project venv, click … and pick that environment\'s\n'))
+        sb.append(I18n.t(Zh.M, 'python.exe (usually …\\\\.venv\\\\Scripts\\\\python.exe), or the .venv folder itself.\n\n'))
+        sb.append(I18n.t(Zh.M, 'Install with uv (preferred for uv venvs) or pip:\n'))
         sb.append('  uv pip install scimap scanpy anndata matplotlib pandas numpy\n')
-        sb.append('  # or:  python -m pip install …\n\n')
+        sb.append(I18n.t(Zh.M, '  # or:  python -m pip install …\n\n'))
         if (best)
-            sb.append("Most promising interpreter so far:\n  ${best.path}\n\n")
-        sb.append('Distance and Proportion tabs do not need Python.')
+            sb.append(I18n.t(Zh.M, 'Most promising interpreter so far:\n  %s\n\n', best.path))
+        sb.append(I18n.t(Zh.M, 'Distance and Proportion tabs do not need Python.'))
         return sb.toString()
     }
 }
@@ -837,24 +1098,26 @@ class SpatialFiguresPanel {
         // Entry checks
         // ---------------------------------------------------------------------------
 
+        def tr = { String en, Object... args -> I18n.t(Zh.M, en, args) }
+
         def qupath = gui
         def viewer = getCurrentViewer()
         if (viewer == null || viewer.getImageData() == null) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image before running this script.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Open an image before running this script.'))
             return
         }
         def imageData = viewer.getImageData()
         def server = imageData.getServer()
         def cal = server.getPixelCalibration()
         if (cal == null || !cal.hasPixelSizeMicrons()) {
-            Dialogs.showErrorMessage(PANEL_TITLE,
-                    'This image has no pixel size in microns.\nSet it in the Image tab first.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                    tr('This image has no pixel size in microns.\nSet it in the Image tab first.'))
             return
         }
         double pxUm = cal.getAveragedPixelSizeMicrons()
         def detections = viewer.getHierarchy().getDetectionObjects().findAll { it.getROI() != null }
         if (detections.isEmpty()) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'No detections found. Run cell detection first.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('No detections found. Run cell detection first.'))
             return
         }
 
@@ -1019,11 +1282,11 @@ class SpatialFiguresPanel {
         /** Status line without building any rows — used to keep opening the tab cheap. */
         def dataStatusText = { List<String> markers, Map<String, String> compartmentByMarker, int cellCount ->
             def missing = resolveMeas(markers, compartmentByMarker).missing
-            def s = "${cellCount} cells · ${markers.size()} markers"
+            def s = tr('%s cells · %s markers', cellCount, markers.size())
             if (!intensityMeasurements)
-                s += ' · no intensity measurements (XY + classification only)'
+                s += tr(' · no intensity measurements (XY + classification only)')
             if (!missing.isEmpty())
-                s += " · no intensity for: ${missing.join(', ')}"
+                s += tr(' · no intensity for: %s', missing.join(', '))
             return s
         }
 
@@ -1053,11 +1316,11 @@ class SpatialFiguresPanel {
                 }
                 rows.add(row)
             }
-            String status = "${rows.size()} cells · ${markers.size()} markers"
+            String status = tr('%s cells · %s markers', rows.size(), markers.size())
             if (!intensityMeasurements)
-                status += ' · no intensity measurements (XY + classification only)'
+                status += tr(' · no intensity measurements (XY + classification only)')
             if (!missing.isEmpty())
-                status += " · no intensity for: ${missing.join(', ')}"
+                status += tr(' · no intensity for: %s', missing.join(', '))
             return [header: header, rows: rows, status: status, missing: missing]
         }
 
@@ -1295,7 +1558,7 @@ class SpatialFiguresPanel {
         Platform.runLater {
 
             for (Window w : new ArrayList<Window>(Window.getWindows()))
-                if (w instanceof Stage && PANEL_TITLE == ((Stage) w).getTitle())
+                if (w instanceof Stage && (PANEL_TITLE == ((Stage) w).getTitle() || tr(PANEL_TITLE) == ((Stage) w).getTitle()))
                     ((Stage) w).close()
 
             def labelStatus = new Label()
@@ -1304,12 +1567,12 @@ class SpatialFiguresPanel {
 
             // Region scope shared by Data export + Distance + Proportion. Live updates use the same
             // PathObjectSelectionListener pattern as the Infiltration Analyzer.
-            def labelScope = new Label('Scope: whole image')
+            def labelScope = new Label(tr('Scope: whole image'))
             labelScope.setWrapText(true)
             labelScope.setStyle('-fx-text-fill: #2c6fbb;')
-            def cbFollow = new CheckBox('Follow selection')
+            def cbFollow = new CheckBox(tr('Follow selection'))
             cbFollow.setSelected(true)
-            def btnRefreshScope = new Button('Refresh from selection')
+            def btnRefreshScope = new Button(tr('Refresh from selection'))
 
             // Placeholders filled after the chart closures exist
             def refreshDataStatusRef = [run: {}]
@@ -1319,14 +1582,14 @@ class SpatialFiguresPanel {
             def describeScope = {
                 def anns = state.scopeAnns as List
                 if (anns == null || anns.isEmpty()) {
-                    labelScope.setText("Scope: whole image (${detections.size()} cells)")
+                    labelScope.setText(tr('Scope: whole image (%s cells)', detections.size()))
                     return
                 }
                 def labels = uniqueAnnotationLabels(anns)
                 def counts = anns.collect { cellsInAnnotation(it).size() }
                 def parts = []
                 labels.eachWithIndex { lab, i -> parts.add("${lab} (${counts[i]})") }
-                labelScope.setText('Scope: ' + parts.join(' · '))
+                labelScope.setText(tr('Scope: %s', parts.join(' · ')))
             }
 
             def applyScope = { List<PathObject> anns ->
@@ -1372,13 +1635,15 @@ class SpatialFiguresPanel {
             def markerGrid = new GridPane()
             markerGrid.setHgap(8)
             markerGrid.setVgap(4)
-            markerGrid.add(new Label('Use'), 0, 0)
-            markerGrid.add(new Label('Marker'), 1, 0)
-            markerGrid.add(new Label('Compartment'), 2, 0)
+            markerGrid.add(new Label(tr('Use')), 0, 0)
+            markerGrid.add(new Label(tr('Marker')), 1, 0)
+            markerGrid.add(new Label(tr('Compartment')), 2, 0)
             dataMarkers.eachWithIndex { m, i ->
                 def cb = new CheckBox()
                 cb.setSelected(true)
                 def combo = new ComboBox<String>()
+                // Items stay English (compared and passed on); only the display is translated
+                combo.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
                 combo.getItems().addAll(compartmentsPresent ?: [WHOLE_OBJECT])
                 def available = compartmentsPresent.findAll { c ->
                     def ch = channels.find { Meas.shortMarker(it)?.equalsIgnoreCase(m) } ?: m
@@ -1421,12 +1686,12 @@ class SpatialFiguresPanel {
                 def scopedCells = cellsInScope()
                 def anns = state.scopeAnns as List
                 labelDetectionScope.setText((anns == null || anns.isEmpty())
-                        ? "${detections.size()} detections · pixel size ${String.format('%.4f', pxUm)} µm"
-                        : "${scopedCells.size()} scoped detections · ${detections.size()} whole-image detections · " +
-                                "pixel size ${String.format('%.4f', pxUm)} µm")
+                        ? tr('%s detections · pixel size %s µm', detections.size(), String.format('%.4f', pxUm))
+                        : tr('%s scoped detections · %s whole-image detections · pixel size %s µm',
+                                scopedCells.size(), detections.size(), String.format('%.4f', pxUm)))
                 def markers = selectedMarkers()
                 if (markers.isEmpty()) {
-                    labelDataStatus.setText('Select at least one marker.')
+                    labelDataStatus.setText(tr('Select at least one marker.'))
                     return
                 }
                 // Just the counts — no per-cell table, so opening the tab and ticking
@@ -1438,12 +1703,12 @@ class SpatialFiguresPanel {
             compartmentCombos.values().each { it.valueProperty().addListener({ o, ov, nv -> refreshDataStatus() }) }
             refreshDataStatus()
 
-            def btnExportTable = new Button('Export cell table CSV')
-            btnExportTable.setTooltip(new Tooltip('Export only cells in the current Scope shown above; whole image when Scope is empty.'))
+            def btnExportTable = new Button(tr('Export cell table CSV'))
+            btnExportTable.setTooltip(new Tooltip(tr('Export only cells in the current Scope shown above; whole image when Scope is empty.')))
             btnExportTable.setOnAction({ e ->
                 def markers = selectedMarkers()
                 if (markers.isEmpty()) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select at least one marker.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Select at least one marker.'))
                     return
                 }
                 // Snapshot the current scope at the moment Export is clicked. Follow
@@ -1451,32 +1716,32 @@ class SpatialFiguresPanel {
                 // selection sets the same state explicitly. An empty scope means whole image.
                 def exportCells = cellsInScope()
                 if (exportCells.isEmpty()) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'The current Scope contains no cells.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('The current Scope contains no cells.'))
                     return
                 }
                 def table = buildCellTable(markers, compartmentMap(), exportCells)
                 def chooser = new FileChooser()
-                chooser.setTitle('Save cell table')
+                chooser.setTitle(tr('Save cell table'))
                 chooser.setInitialFileName("${imageName}_cell_table.csv")
                 chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
                 def file = chooser.showSaveDialog(qupath.getStage())
                 if (file == null) return
                 writeCsvTable(file, table.header as List, table.rows as List)
-                def scopeName = (state.scopeAnns as List)?.isEmpty() ? 'whole image' : 'current annotation scope'
-                Dialogs.showInfoNotification(PANEL_TITLE,
-                        "Saved ${table.rows.size()} rows from ${scopeName} to ${file.getName()}")
+                def scopeName = (state.scopeAnns as List)?.isEmpty() ? tr('whole image') : tr('current annotation scope')
+                Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                        tr('Saved %s rows from %s to %s', table.rows.size(), scopeName, file.getName()))
             })
 
-            def btnLoadThr = new Button('Load thresholds CSV…')
-            def btnFindThr = new Button('Find from project')
-            def labelThr = new Label('No thresholds loaded.')
+            def btnLoadThr = new Button(tr('Load thresholds CSV…'))
+            def btnFindThr = new Button(tr('Find from project'))
+            def labelThr = new Label(tr('No thresholds loaded.'))
             labelThr.setStyle('-fx-text-fill: #666; -fx-font-size: 11px;')
             def thrPrefs = java.util.prefs.Preferences.userRoot().node('qupath.ia4u.spatial')
             def adoptThresholds = { File file, String how ->
                 if (file == null || !file.isFile()) return false
                 state.thresholdsFile = file
                 thrPrefs.put('phenotype_thresholds', file.getAbsolutePath())
-                labelThr.setText("Thresholds: ${file.getName()} (${how})")
+                labelThr.setText(tr('Thresholds: %s (%s)', file.getName(), how))
                 labelThr.setStyle('-fx-text-fill: #2e7d32; -fx-font-size: 11px;')
                 return true
             }
@@ -1504,36 +1769,34 @@ class SpatialFiguresPanel {
             }
             btnLoadThr.setOnAction({ e ->
                 def chooser = new FileChooser()
-                chooser.setTitle('Load Phenotype Caller thresholds')
+                chooser.setTitle(tr('Load Phenotype Caller thresholds'))
                 chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
                 def file = chooser.showOpenDialog(qupath.getStage())
                 if (file == null) return
-                adoptThresholds(file, 'manual')
+                adoptThresholds(file, tr('manual'))
             })
             btnFindThr.setOnAction({ e ->
                 def hit = findProjectThresholds()
                 if (hit == null) {
-                    Dialogs.showErrorMessage(PANEL_TITLE,
-                            'No phenotype_thresholds.csv found.\n\n' +
-                                    'In Phenotype Caller, set thresholds and click Apply classifications —\n' +
-                                    'it auto-saves next to the project image entry. Or use Load thresholds CSV…')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                            tr('No phenotype_thresholds.csv found.\n\nIn Phenotype Caller, set thresholds and click Apply classifications —\nit auto-saves next to the project image entry. Or use Load thresholds CSV…'))
                     return
                 }
-                adoptThresholds(hit, 'project')
-                Dialogs.showInfoNotification(PANEL_TITLE, "Loaded ${hit.getAbsolutePath()}")
+                adoptThresholds(hit, tr('project'))
+                Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Loaded %s', hit.getAbsolutePath()))
             })
             // Auto-load if Phenotype Caller already saved thresholds for this project/image
             def autoThr = findProjectThresholds()
             if (autoThr != null)
-                adoptThresholds(autoThr, 'auto')
+                adoptThresholds(autoThr, tr('auto'))
             else
-                labelThr.setText('No thresholds yet — run Phenotype Caller → Apply (auto-saves), or Load CSV…')
+                labelThr.setText(tr('No thresholds yet — run Phenotype Caller → Apply (auto-saves), or Load CSV…'))
 
             def dataBox = new VBox(10,
                     labelDetectionScope,
                     new Label(intensityMeasurements.isEmpty()
-                            ? 'No intensity measurements found — export will still include XY and classification.'
-                            : "Intensity measurements detected. Default compartment: ${defaultCompartment}."),
+                            ? tr('No intensity measurements found — export will still include XY and classification.')
+                            : tr('Intensity measurements detected. Default compartment: %s.', tr(defaultCompartment))),
                     new ScrollPane(markerGrid),
                     labelDataStatus,
                     new HBox(8, btnExportTable, btnLoadThr, btnFindThr),
@@ -1545,7 +1808,7 @@ class SpatialFiguresPanel {
             // ---- Distance tab ----------------------------------------------------
 
             def distMarkers = classMarkers.isEmpty() ? dataMarkers : classMarkers
-            def distSelector = new PhenotypeSelector(distMarkers, false, ['Source (A):', 'Target (B):'])
+            def distSelector = new PhenotypeSelector(distMarkers, false, [tr('Source (A):'), tr('Target (B):')])
             if (!distMarkers.isEmpty()) {
                 distSelector.addRow(distMarkers.find { it.equalsIgnoreCase('CD8') } ?: distMarkers[0])
                 distSelector.addRow(distMarkers.size() > 1
@@ -1559,13 +1822,13 @@ class SpatialFiguresPanel {
             def spinBins = new Spinner<Integer>(new SpinnerValueFactory.IntegerSpinnerValueFactory(5, 200, 40, 5))
             spinBins.setEditable(true)
             spinBins.setPrefWidth(80)
-            def cbEcdf = new CheckBox('Show cumulative (ECDF)')
+            def cbEcdf = new CheckBox(tr('Show cumulative (ECDF)'))
             def distX = new NumberAxis()
-            distX.setLabel('Distance (µm)')
+            distX.setLabel(tr('Distance (µm)'))
             def distY = new NumberAxis()
-            distY.setLabel('Count')
+            distY.setLabel(tr('Count'))
             def distChart = new AreaChart<Number, Number>(distX, distY)
-            distChart.setTitle('Nearest-neighbour distance distribution')
+            distChart.setTitle(tr('Nearest-neighbour distance distribution'))
             distChart.setCreateSymbols(false)
             distChart.setAnimated(false)
             distChart.setPrefHeight(320)
@@ -1581,13 +1844,13 @@ class SpatialFiguresPanel {
                 def exprs = distSelector.expressions()
                 if (exprs.size() < 2) {
                     state.pairs = []; distChart.getData().clear()
-                    labelDistStatus.setText('Select two different phenotypes.')
+                    labelDistStatus.setText(tr('Select two different phenotypes.'))
                     return
                 }
                 def exprA = exprs[0], exprB = exprs[1]
                 if (exprA == exprB) {
                     state.pairs = []; distChart.getData().clear()
-                    labelDistStatus.setText('Source and target must differ.')
+                    labelDistStatus.setText(tr('Source and target must differ.'))
                     return
                 }
                 def termsA = Pheno.parseExpression(exprA)
@@ -1609,8 +1872,8 @@ class SpatialFiguresPanel {
                 int nBins = (spinBins.getValue() ?: 40) as int
                 boolean ecdf = cbEcdf.isSelected()
                 def scopeAnns = state.scopeAnns as List
-                def scopeNote = (scopeAnns == null || scopeAnns.isEmpty()) ? 'whole image' : "${scopeAnns.size()} annotation(s)"
-                labelDistStatus.setText('Computing…')
+                def scopeNote = (scopeAnns == null || scopeAnns.isEmpty()) ? tr('whole image') : tr('%s annotation(s)', scopeAnns.size())
+                labelDistStatus.setText(tr('Computing…'))
 
                 def cancelled = new AtomicBoolean(false)
                 state.distCancelled = cancelled
@@ -1622,32 +1885,32 @@ class SpatialFiguresPanel {
                     def r = result, e = err
                     Platform.runLater {
                         if (gen != (state.distJobGen as int)) return
-                        if (cancelled.get() || r == null) { labelDistStatus.setText('Stopped.'); return }
-                        if (e != null) { labelDistStatus.setText('Compute failed: ' + e.getClass().getSimpleName()); return }
+                        if (cancelled.get() || r == null) { labelDistStatus.setText(tr('Stopped.')); return }
+                        if (e != null) { labelDistStatus.setText(tr('Compute failed: %s', e.getClass().getSimpleName())); return }
                         state.pairs = r.pairs
                         distChart.getData().clear()
                         int cA = (int) r.countA, cB = (int) r.countB
                         def dists = r.dists
                         if (cA == 0 || cB == 0) {
-                            labelDistStatus.setText("Matched A=${cA}, B=${cB} in ${scopeNote}. Nothing to plot.")
+                            labelDistStatus.setText(tr('Matched A=%s, B=%s in %s. Nothing to plot.', cA, cB, scopeNote))
                             return
                         }
                         if (dists.isEmpty()) {
-                            labelDistStatus.setText("A=${cA}, B=${cB}, no pairs within limit.")
+                            labelDistStatus.setText(tr('A=%s, B=%s, no pairs within limit.', cA, cB))
                             return
                         }
                         double lo = 0, hi = dists[-1]
                         if (hi <= lo) hi = lo + 1
                         double width = (hi - lo) / nBins
                         def series = new XYChart.Series<Number, Number>()
-                        series.setName(ecdf ? 'ECDF' : 'Histogram')
+                        series.setName(ecdf ? 'ECDF' : tr('Histogram'))
                         if (ecdf) {
-                            distY.setLabel('Cumulative fraction')
+                            distY.setLabel(tr('Cumulative fraction'))
                             int nn = dists.size()
                             for (int i = 0; i < nn; i++)
                                 series.getData().add(new XYChart.Data<Number, Number>((Number) dists[i], (Number) ((i + 1) / (double) nn)))
                         } else {
-                            distY.setLabel('Count')
+                            distY.setLabel(tr('Count'))
                             def counts = new int[nBins]
                             for (double d : dists) {
                                 int b = (int) ((d - lo) / width)
@@ -1663,8 +1926,8 @@ class SpatialFiguresPanel {
                         distChart.getData().add(series)
                         double median = dists.size() % 2 == 1 ? dists[(int) (dists.size() / 2)]
                                 : (dists[(int) (dists.size() / 2) - 1] + dists[(int) (dists.size() / 2)]) / 2.0
-                        labelDistStatus.setText(String.format(
-                                '%s → %s · A=%d B=%d links=%d · median %.1f µm · max %.1f µm · %s',
+                        labelDistStatus.setText(tr(
+                                '%s → %s · A=%s B=%s links=%s · median %.1f µm · max %.1f µm · %s',
                                 exprA, exprB, cA, cB, dists.size(), median, dists[-1], scopeNote))
                     }
                 }, 'spatial-figures-distance')
@@ -1685,26 +1948,26 @@ class SpatialFiguresPanel {
             spinBins.valueProperty().addListener({ o, ov, nv -> scheduleDist() })
             cbEcdf.selectedProperty().addListener({ o, ov, nv -> scheduleDist() })
 
-            def btnDistPng = new Button('Export PNG')
+            def btnDistPng = new Button(tr('Export PNG'))
             btnDistPng.setOnAction({ e ->
                 def chooser = new FileChooser()
-                chooser.setTitle('Save distance figure')
+                chooser.setTitle(tr('Save distance figure'))
                 chooser.setInitialFileName("${imageName}_distance_distribution.png")
                 chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('PNG', '*.png'))
                 def file = chooser.showSaveDialog(qupath.getStage())
                 if (file == null) return
                 snapshotNode(distChart, file)
-                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${file.getName()}")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Saved %s', file.getName()))
             })
-            def btnDistCsv = new Button('Export distances CSV')
+            def btnDistCsv = new Button(tr('Export distances CSV'))
             btnDistCsv.setOnAction({ e ->
                 def exprs = distSelector.expressions()
                 if (state.pairs.isEmpty() || exprs.size() < 2) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Compute a distance distribution first.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Compute a distance distribution first.'))
                     return
                 }
                 def chooser = new FileChooser()
-                chooser.setTitle('Save distances')
+                chooser.setTitle(tr('Save distances'))
                 chooser.setInitialFileName("${imageName}_distances.csv")
                 chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
                 def file = chooser.showSaveDialog(qupath.getStage())
@@ -1725,12 +1988,12 @@ class SpatialFiguresPanel {
                             .append(String.format('%.4f', (double) p[2])).append('\n')
                 }
                 file.setText(sb.toString(), 'UTF-8')
-                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${state.pairs.size()} rows")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Saved %s rows', state.pairs.size()))
             })
 
             def distControls = new HBox(10,
-                    new Label('Max distance µm (0=none):'), spinMaxDist,
-                    new Label('Bins:'), spinBins, cbEcdf,
+                    new Label(tr('Max distance µm (0=none):')), spinMaxDist,
+                    new Label(tr('Bins:')), spinBins, cbEcdf,
                     btnDistPng, btnDistCsv)
             distControls.setAlignment(Pos.CENTER_LEFT)
             def distBox = new VBox(10, distSelector.node, distControls, distChart, labelDistStatus)
@@ -1752,19 +2015,18 @@ class SpatialFiguresPanel {
                     propSelector.addRow(propMarkers.find { it.equalsIgnoreCase('PD1') } ?: propMarkers[2])
             }
             def propHint = new Label(
-                    'Each column is one annotation from the scope bar above. Phenotypes stack to 100%; ' +
-                            'a cell matching several rows is counted in the first match only. Select multiple ' +
-                            'annotations in QuPath (Ctrl/Cmd-click) to compare them side by side.')
+                    tr('Each column is one annotation from the scope bar above. Phenotypes stack to 100%; a cell matching several rows is counted in the first match only. Select multiple annotations in QuPath (Ctrl/Cmd-click) to compare them side by side.'))
             propHint.setWrapText(true)
             propHint.setStyle('-fx-font-size: 11px; -fx-text-fill: #666;')
 
             def propX = new CategoryAxis()
-            propX.setLabel('Annotation')
+            propX.setLabel(tr('Annotation'))
             def propY = new NumberAxis(0, 100, 10)
-            propY.setLabel('% of cells')
+            // '%' passed as an argument: a bare "% o" would read as a format placeholder
+            propY.setLabel(tr('%s of cells', '%'))
             propY.setAutoRanging(false)
             def propChart = new StackedBarChart<String, Number>(propX, propY)
-            propChart.setTitle('Proportion analysis')
+            propChart.setTitle(tr('Proportion analysis'))
             propChart.setAnimated(false)
             propChart.setPrefHeight(360)
             propChart.setCategoryGap(12)
@@ -1779,7 +2041,7 @@ class SpatialFiguresPanel {
                 def exprs = propSelector.expressions()
                 if (exprs.isEmpty()) {
                     state.propRows = []; propChart.getData().clear()
-                    labelPropStatus.setText('Add at least one phenotype.')
+                    labelPropStatus.setText(tr('Add at least one phenotype.'))
                     return
                 }
 
@@ -1805,7 +2067,7 @@ class SpatialFiguresPanel {
                 }
                 def parsed = exprs.collect { [expr: it, terms: Pheno.parseExpression(it)] }
                 boolean wholeImage = (anns == null || anns.isEmpty())
-                labelPropStatus.setText('Computing…')
+                labelPropStatus.setText(tr('Computing…'))
 
                 def cancelled = new AtomicBoolean(false)
                 state.propCancelled = cancelled
@@ -1858,25 +2120,27 @@ class SpatialFiguresPanel {
                     Platform.runLater {
                         if (gen != (state.propJobGen as int)) return
                         if (cancelled.get() || r == null) {
-                            labelPropStatus.setText(e != null ? 'Compute failed: ' + e.getClass().getSimpleName() : 'Stopped.')
+                            labelPropStatus.setText(e != null ? tr('Compute failed: %s', e.getClass().getSimpleName()) : tr('Stopped.'))
                             return
                         }
+                        // The CSV keeps 'Whole image' / 'Other'; only the chart shows them translated
+                        def shownCat = { String c -> wholeImage ? tr('Whole image') : c }
                         propChart.getData().clear()
                         parsed.each { p ->
                             def s = new XYChart.Series<String, Number>()
                             s.setName(p.expr as String)
-                            r.dataByExpr[p.expr].each { pt -> s.getData().add(new XYChart.Data<String, Number>((String) pt[0], (Number) pt[1])) }
+                            r.dataByExpr[p.expr].each { pt -> s.getData().add(new XYChart.Data<String, Number>(shownCat((String) pt[0]), (Number) pt[1])) }
                             propChart.getData().add(s)
                         }
                         def os = new XYChart.Series<String, Number>()
-                        os.setName('Other')
-                        r.otherData.each { pt -> os.getData().add(new XYChart.Data<String, Number>((String) pt[0], (Number) pt[1])) }
+                        os.setName(tr('Other'))
+                        r.otherData.each { pt -> os.getData().add(new XYChart.Data<String, Number>(shownCat((String) pt[0]), (Number) pt[1])) }
                         propChart.getData().add(os)
                         state.propRows = r.rows
                         labelPropStatus.setText(
-                                "${r.nCols} column(s) · ${r.nCells} cells total · phenotypes stacked to 100%" +
-                                        (r.emptyCols ? " · ${r.emptyCols} empty annotation(s)" : '') +
-                                        (wholeImage ? ' · select annotations above to compare regions' : ''))
+                                tr('%s column(s) · %s cells total · phenotypes stacked to 100%%', r.nCols, r.nCells) +
+                                        (r.emptyCols ? tr(' · %s empty annotation(s)', r.emptyCols) : '') +
+                                        (wholeImage ? tr(' · select annotations above to compare regions') : ''))
                     }
                 }, 'spatial-figures-proportion')
                 worker.setDaemon(true)
@@ -1891,25 +2155,25 @@ class SpatialFiguresPanel {
             recomputeProportionRef.run = scheduleProp
             propSelector.onChange = { scheduleProp() }
 
-            def btnPropPng = new Button('Export PNG')
+            def btnPropPng = new Button(tr('Export PNG'))
             btnPropPng.setOnAction({ e ->
                 def chooser = new FileChooser()
-                chooser.setTitle('Save proportion figure')
+                chooser.setTitle(tr('Save proportion figure'))
                 chooser.setInitialFileName("${imageName}_proportions.png")
                 chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('PNG', '*.png'))
                 def file = chooser.showSaveDialog(qupath.getStage())
                 if (file == null) return
                 snapshotNode(propChart, file)
-                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${file.getName()}")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Saved %s', file.getName()))
             })
-            def btnPropCsv = new Button('Export CSV')
+            def btnPropCsv = new Button(tr('Export CSV'))
             btnPropCsv.setOnAction({ e ->
                 if (state.propRows.isEmpty()) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Nothing to export yet.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Nothing to export yet.'))
                     return
                 }
                 def chooser = new FileChooser()
-                chooser.setTitle('Save proportions')
+                chooser.setTitle(tr('Save proportions'))
                 chooser.setInitialFileName("${imageName}_proportions.csv")
                 chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
                 def file = chooser.showSaveDialog(qupath.getStage())
@@ -1923,7 +2187,7 @@ class SpatialFiguresPanel {
                             .append(String.format('%.4f', r[5] as double)).append('\n')
                 }
                 file.setText(sb.toString(), 'UTF-8')
-                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${file.getName()}")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Saved %s', file.getName()))
             })
 
             def propBox = new VBox(10, propHint, propSelector.node,
@@ -1936,17 +2200,16 @@ class SpatialFiguresPanel {
 
             def comboPython = new ComboBox<ScimapEnv>()
             comboPython.setPrefWidth(480)
-            def btnScanPy = new Button('Find Python / scimap')
+            def btnScanPy = new Button(tr('Find Python / scimap'))
             def btnBrowsePy = new Button('…')
             btnBrowsePy.setTooltip(new javafx.scene.control.Tooltip(
-                    'Pick a python.exe, or a .venv / project folder that contains one.\n' +
-                            'Use this when scimap is in a uv venv the automatic scan misses.'))
+                    tr('Pick a python.exe, or a .venv / project folder that contains one.\nUse this when scimap is in a uv venv the automatic scan misses.')))
             def progressPy = new ProgressIndicator()
             progressPy.setPrefSize(22, 22)
             progressPy.setVisible(false)
             def labelPyAdvice = new Label(
-                    "Portable runtime: unzip spatial-toolkit-python into ${ScimapFinder.bundledDir().parent} and it is picked up automatically. " +
-                            'Otherwise Find Python scans conda/uv/PATH; for a project uv venv, click … and select its python.exe.')
+                    tr('Portable runtime: unzip spatial-toolkit-python into %s and it is picked up automatically. Otherwise Find Python scans conda/uv/PATH; for a project uv venv, click … and select its python.exe.',
+                            ScimapFinder.bundledDir().parent))
             labelPyAdvice.setWrapText(true)
             labelPyAdvice.setStyle('-fx-text-fill: #666; -fx-font-size: 11px;')
 
@@ -1966,11 +2229,10 @@ class SpatialFiguresPanel {
                 comboPython.getSelectionModel().select(env)
                 ScimapFinder.remember(env.path)
                 if (env.usable) {
-                    labelPyAdvice.setText((fromBrowse ? 'Selected: ' : 'Ready: ') + env.describe())
+                    labelPyAdvice.setText(fromBrowse ? tr('Selected: %s', env.describe()) : tr('Ready: %s', env.describe()))
                 } else {
-                    labelPyAdvice.setText("Selected, but unusable: ${env.describe()}\n" +
-                            "Install scimap into this uv/venv with:\n" +
-                            "  uv pip install --python \"${env.path}\" scimap scanpy anndata matplotlib pandas numpy")
+                    labelPyAdvice.setText(tr('Selected, but unusable: %s\nInstall scimap into this uv/venv with:\n  uv pip install --python "%s" scimap scanpy anndata matplotlib pandas numpy',
+                            env.describe(), env.path))
                 }
             }
 
@@ -1983,12 +2245,12 @@ class SpatialFiguresPanel {
                     if (last && new File(last).isFile()) auto = last
                 }
                 if (auto == null) return
-                Platform.runLater { if (comboPython.getItems().isEmpty()) labelPyAdvice.setText("Checking ${auto} …") }
+                Platform.runLater { if (comboPython.getItems().isEmpty()) labelPyAdvice.setText(tr('Checking %s …', auto)) }
                 def env = ScimapFinder.probeCached(auto)
                 Platform.runLater {
                     if (!comboPython.getItems().isEmpty()) return
                     if (env.usable) adoptPython(env, false)
-                    else labelPyAdvice.setText("Found ${auto}, but it cannot run scimap: ${env.problem}")
+                    else labelPyAdvice.setText(tr('Found %s, but it cannot run scimap: %s', auto, tr(env.problem as String)))
                 }
             }
 
@@ -1996,7 +2258,7 @@ class SpatialFiguresPanel {
                 progressPy.setVisible(true)
                 btnScanPy.setDisable(true)
                 btnBrowsePy.setDisable(true)
-                labelPyAdvice.setText('Scanning interpreters…')
+                labelPyAdvice.setText(tr('Scanning interpreters…'))
                 Thread.start {
                     def envs = ScimapFinder.findAll()
                     Platform.runLater {
@@ -2016,10 +2278,10 @@ class SpatialFiguresPanel {
 
             btnBrowsePy.setOnAction({ e ->
                 def chooser = new FileChooser()
-                chooser.setTitle('Select python.exe from your scimap / uv venv')
+                chooser.setTitle(tr('Select python.exe from your scimap / uv venv'))
                 chooser.getExtensionFilters().addAll(
-                        new FileChooser.ExtensionFilter('Python executable', 'python.exe', 'python', 'python3'),
-                        new FileChooser.ExtensionFilter('All files', '*.*'))
+                        new FileChooser.ExtensionFilter(tr('Python executable'), 'python.exe', 'python', 'python3'),
+                        new FileChooser.ExtensionFilter(tr('All files'), '*.*'))
                 // Start near a remembered interpreter if we have one
                 def remembered = java.util.prefs.Preferences.userRoot()
                         .node('qupath/spatial-figures').get('python', null)
@@ -2036,7 +2298,7 @@ class SpatialFiguresPanel {
                     resolved = ScimapFinder.resolvePython(picked)
                 } else {
                     def dirChooser = new DirectoryChooser()
-                    dirChooser.setTitle('Or select a .venv / project folder')
+                    dirChooser.setTitle(tr('Or select a .venv / project folder'))
                     if (remembered) {
                         def parent = new File(remembered).getParentFile()?.getParentFile()
                         if (parent?.isDirectory()) dirChooser.setInitialDirectory(parent)
@@ -2047,8 +2309,8 @@ class SpatialFiguresPanel {
                 }
                 if (resolved == null) {
                     if (picked != null)
-                        Dialogs.showErrorMessage(PANEL_TITLE,
-                                'That file is not a Python interpreter.\n\nPick …\\\\.venv\\\\Scripts\\\\python.exe')
+                        Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                                tr('That file is not a Python interpreter.\n\nPick …\\\\.venv\\\\Scripts\\\\python.exe'))
                     return
                 }
                 // Remember the project/venv parent so the next automatic scan covers it
@@ -2062,7 +2324,7 @@ class SpatialFiguresPanel {
                 }
                 progressPy.setVisible(true)
                 btnBrowsePy.setDisable(true)
-                labelPyAdvice.setText("Probing ${resolved.absolutePath}…")
+                labelPyAdvice.setText(tr('Probing %s…', resolved.absolutePath))
                 Thread.start {
                     def env = ScimapFinder.probe(resolved.absolutePath)
                     Platform.runLater {
@@ -2075,18 +2337,19 @@ class SpatialFiguresPanel {
 
             def comboMethod = new ComboBox<String>()
             comboMethod.getItems().addAll('phenotype', 'classification', 'leiden')
+            // Items stay English (sent to Python); only the display is translated
+            comboMethod.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
             comboMethod.getSelectionModel().select('phenotype')
             def spinMinClass = new Spinner<Integer>(new SpinnerValueFactory.IntegerSpinnerValueFactory(0, 100000, 50, 10))
             spinMinClass.setEditable(true)
             spinMinClass.setPrefWidth(90)
             spinMinClass.setTooltip(new Tooltip(
-                    'Only for classification mode: merge QuPath combo classes smaller than this into Other.\n' +
-                            '0 = keep every combination.'))
-            def cbUseThr = new CheckBox('Rescale intensities with thresholds')
+                    tr('Only for classification mode: merge QuPath combo classes smaller than this into Other.\n0 = keep every combination.')))
+            def cbUseThr = new CheckBox(tr('Rescale intensities with thresholds'))
             cbUseThr.setSelected(true)
             def cbUmap = new CheckBox('UMAP')
             cbUmap.setSelected(true)
-            def cbInteract = new CheckBox('Interaction matrix')
+            def cbInteract = new CheckBox(tr('Interaction matrix'))
             cbInteract.setSelected(true)
             def spinRadius = new Spinner<Double>(new SpinnerValueFactory.DoubleSpinnerValueFactory(5, 500, 30, 5))
             spinRadius.setEditable(true)
@@ -2094,9 +2357,10 @@ class SpatialFiguresPanel {
             def spinLeiden = new Spinner<Double>(new SpinnerValueFactory.DoubleSpinnerValueFactory(0.05, 2.0, 0.4, 0.05))
             spinLeiden.setEditable(true)
             spinLeiden.setPrefWidth(80)
-            def cbWriteBack = new CheckBox("Write cluster and UMAP to measurements")
+            def cbWriteBack = new CheckBox(tr('Write cluster and UMAP to measurements'))
             cbWriteBack.setSelected(true)
-            cbWriteBack.setTooltip(new Tooltip("'${CLUSTER_MEAS}' on every cell, plus '${UMAP_MEAS_X}' / '${UMAP_MEAS_Y}' when UMAP is ticked. The Phenotype viewer plots these.".toString()))
+            cbWriteBack.setTooltip(new Tooltip(tr('\'%s\' on every cell, plus \'%s\' / \'%s\' when UMAP is ticked. The Phenotype viewer plots these.',
+                    CLUSTER_MEAS, UMAP_MEAS_X, UMAP_MEAS_Y)))
 
             // ---- Phenotype rules -------------------------------------------------
             // One row per cell type: a name plus a tri-state checkbox per marker
@@ -2107,9 +2371,7 @@ class SpatialFiguresPanel {
             def rulesRows = []   // maps: nameField, boxes[marker]=CheckBox, container
 
             def ruleHint = new Label(
-                    'Each row is one cell type. Click a marker to cycle  ✓ positive  →  – negative  →  blank (ignore). ' +
-                            'Re-gated from intensity using Phenotype Caller thresholds (Data tab). ' +
-                            'Cells matching no row become Other.')
+                    tr('Each row is one cell type. Click a marker to cycle  ✓ positive  →  – negative  →  blank (ignore). Re-gated from intensity using Phenotype Caller thresholds (Data tab). Cells matching no row become Other.'))
             ruleHint.setWrapText(true)
             ruleHint.setStyle('-fx-font-size: 11px; -fx-text-fill: #666;')
 
@@ -2121,7 +2383,7 @@ class SpatialFiguresPanel {
                     if (g == 'pos') parts.add(m + '+')
                     else if (g == 'neg') parts.add(m + '-')
                 }
-                return parts.isEmpty() ? '(any cell)' : parts.join(' & ')
+                return parts.isEmpty() ? tr('(any cell)') : parts.join(' & ')
             }
 
             def addRuleRow = { String pheno, Map<String, String> gateMap ->
@@ -2130,13 +2392,13 @@ class SpatialFiguresPanel {
                 rowBox.setAlignment(Pos.CENTER_LEFT)
                 def nameField = new TextField(pheno ?: '')
                 nameField.setPrefWidth(150)
-                nameField.setPromptText('Type name')
+                nameField.setPromptText(tr('Type name'))
                 def boxes = [:]
                 def exprLabel = new Label()
                 exprLabel.setStyle('-fx-text-fill: #2c6fbb; -fx-font-size: 11px;')
                 exprLabel.setMinWidth(140)
                 def updateExpr = { exprLabel.setText(exprOf(boxes, markers)) }
-                rowBox.getChildren().addAll(new Label('Name'), nameField)
+                rowBox.getChildren().addAll(new Label(tr('Name')), nameField)
                 for (String m : markers) {
                     def cb = new CheckBox(m)
                     cb.setAllowIndeterminate(true)
@@ -2171,7 +2433,7 @@ class SpatialFiguresPanel {
             def fillRuleTemplate = {
                 def markers = selectedMarkers()
                 if (markers.isEmpty()) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select markers on the Data tab first.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Select markers on the Data tab first.'))
                     return
                 }
                 clearRules()
@@ -2185,15 +2447,15 @@ class SpatialFiguresPanel {
                 if (has('FoxP3', 'FOXP3')) addRuleRow('Treg', [(pick('FoxP3', 'FOXP3')): 'pos'])
                 if (rulesRows.isEmpty())
                     markers.each { m -> addRuleRow(m + '+', [(m): 'pos']) }
-                Dialogs.showInfoNotification(PANEL_TITLE,
-                        "Filled ${rulesRows.size()} starter type(s). Cells matching none become Other after Run.")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                        tr('Filled %s starter type(s). Cells matching none become Other after Run.', rulesRows.size()))
             }
 
             /** Pre-fill one row per phenotype already present in the image's classifications. */
             def importPhenotypes = {
                 def markers = selectedMarkers()
                 if (markers.isEmpty()) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select markers on the Data tab first.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Select markers on the Data tab first.'))
                     return
                 }
                 if (state.markersByClass == null)
@@ -2209,8 +2471,8 @@ class SpatialFiguresPanel {
                     if (!gate.isEmpty()) { addRuleRow(pc.toString(), gate); n++ }
                 }
                 if (n == 0) addRuleRow('', [:])
-                Dialogs.showInfoNotification(PANEL_TITLE,
-                        "Imported ${n} phenotype(s) from the image's classifications. Rename or tweak markers as needed.")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                        tr('Imported %s phenotype(s) from the image\'s classifications. Rename or tweak markers as needed.', n))
             }
 
             def collectRulesCsv = {
@@ -2265,42 +2527,42 @@ class SpatialFiguresPanel {
                 }
             }
 
-            def btnFillTemplate = new Button('Fill starter template')
+            def btnFillTemplate = new Button(tr('Fill starter template'))
             btnFillTemplate.setOnAction({ e -> fillRuleTemplate() })
-            def btnImportPheno = new Button('Import phenotypes')
-            btnImportPheno.setTooltip(new Tooltip('Pre-fill one row per phenotype already in the image classifications.'))
+            def btnImportPheno = new Button(tr('Import phenotypes'))
+            btnImportPheno.setTooltip(new Tooltip(tr('Pre-fill one row per phenotype already in the image classifications.')))
             btnImportPheno.setOnAction({ e -> importPhenotypes() })
-            def btnAddRule = new Button('+ Add type')
+            def btnAddRule = new Button(tr('+ Add type'))
             btnAddRule.setOnAction({ e -> addRuleRow('', [:]) })
-            def btnExportRules = new Button('Export rules CSV')
+            def btnExportRules = new Button(tr('Export rules CSV'))
             btnExportRules.setOnAction({ e ->
                 def packed = collectRulesCsv()
                 if ((packed.n as int) == 0) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Add at least one named type.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Add at least one named type.'))
                     return
                 }
                 def chooser = new FileChooser()
-                chooser.setTitle('Save phenotype_workflow.csv')
+                chooser.setTitle(tr('Save phenotype_workflow.csv'))
                 chooser.setInitialFileName('phenotype_workflow.csv')
                 chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
                 def file = chooser.showSaveDialog(qupath.getStage())
                 if (file == null) return
                 file.setText(packed.csv as String, 'UTF-8')
-                Dialogs.showInfoNotification(PANEL_TITLE, "Saved ${packed.n} rules")
+                Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Saved %s rules', packed.n))
             })
-            def btnImportRules = new Button('Import rules CSV')
+            def btnImportRules = new Button(tr('Import rules CSV'))
             btnImportRules.setOnAction({ e ->
                 def chooser = new FileChooser()
-                chooser.setTitle('Load phenotype_workflow.csv')
+                chooser.setTitle(tr('Load phenotype_workflow.csv'))
                 chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
                 def file = chooser.showOpenDialog(qupath.getStage())
                 if (file == null) return
                 try {
                     loadRulesCsv(file)
                     comboMethod.getSelectionModel().select('phenotype')
-                    Dialogs.showInfoNotification(PANEL_TITLE, "Loaded ${rulesRows.size()} rules")
+                    Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Loaded %s rules', rulesRows.size()))
                 } catch (Exception ex) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, ex.message ?: ex.toString())
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), ex.message ?: ex.toString())
                 }
             })
 
@@ -2329,25 +2591,28 @@ class SpatialFiguresPanel {
             previewBox.setPrefHeight(220)
             def comboClusterScope = new ComboBox<String>()
             comboClusterScope.getItems().addAll('All cells', 'Selected annotation')
+            // Items stay English (compared below); only the display is translated
+            comboClusterScope.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
             comboClusterScope.getSelectionModel().selectFirst()
             comboClusterScope.setTooltip(new Tooltip(
-                    'Which cells scimap runs on. "Selected annotation" uses the annotation(s) selected in the viewer.'))
-            def btnRunCluster = new Button('Run scimap figures')
-            def btnStopCluster = new Button('Stop')
+                    tr('Which cells scimap runs on. "Selected annotation" uses the annotation(s) selected in the viewer.')))
+            def btnRunCluster = new Button(tr('Run scimap figures'))
+            def btnStopCluster = new Button(tr('Stop'))
             btnStopCluster.setDisable(true)
-            def btnOpenOut = new Button('Open output folder')
+            def btnOpenOut = new Button(tr('Open output folder'))
             btnOpenOut.setDisable(true)
 
             // Live status banner + elapsed timer, so a quiet log (leiden/UMAP are silent for
             // minutes) still shows the run is alive, which stage it is in, and when it ends.
-            def labelClusterStatus = new Label('Idle.')
+            def labelClusterStatus = new Label(tr('Idle.'))
             labelClusterStatus.setWrapText(true)
             labelClusterStatus.setStyle('-fx-font-weight: bold;')
             def clusterState = [startMs: 0L, stage: '', stopped: false]
             def clusterTimer = new javafx.animation.Timeline(
                     new javafx.animation.KeyFrame(javafx.util.Duration.seconds(1), { ev ->
                         long s = (long) ((System.currentTimeMillis() - (clusterState.startMs as long)) / 1000)
-                        labelClusterStatus.setText(String.format('Running… %d:%02d%s',
+                        // 'Running…' on its own, so the end of the run can recognise it in either language
+                        labelClusterStatus.setText(tr('Running…') + String.format(' %d:%02d%s',
                                 (int) (s / 60), (int) (s % 60),
                                 clusterState.stage ? '  ·  ' + clusterState.stage : ''))
                     } as javafx.event.EventHandler))
@@ -2413,47 +2678,39 @@ class SpatialFiguresPanel {
                 def env = comboPython.getSelectionModel().getSelectedItem()
                 if (env == null || !env.usable) {
                     state.running.set(false)
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select a usable Python with scimap first.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Select a usable Python with scimap first.'))
                     return
                 }
                 def markers = selectedMarkers()
                 if (markers.isEmpty()) {
                     state.running.set(false)
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Select markers on the Data tab first.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Select markers on the Data tab first.'))
                     return
                 }
                 def method = comboMethod.getValue()
                 def packedRules = collectRulesCsv()
                 if (method == 'phenotype' && (packedRules.n as int) == 0) {
                     state.running.set(false)
-                    Dialogs.showErrorMessage(PANEL_TITLE,
-                            'Label source is phenotype, but no types are defined.\n\n' +
-                                    'Click Fill starter template or Import phenotypes, then name each row ' +
-                                    'and set its markers (✓ positive / – negative).')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                            tr('Label source is phenotype, but no types are defined.\n\nClick Fill starter template or Import phenotypes, then name each row and set its markers (✓ positive / – negative).'))
                     return
                 }
                 if (method == 'phenotype' && (state.thresholdsFile == null || !(state.thresholdsFile as File).isFile())) {
                     state.running.set(false)
-                    Dialogs.showErrorMessage(PANEL_TITLE,
-                            'Phenotype mode needs thresholds from Phenotype Caller.\n\n' +
-                                    '1) Phenotype Caller → set gates → Apply classifications\n' +
-                                    '   (auto-saves phenotype_thresholds.csv next to the image entry)\n' +
-                                    '2) Data tab → Find from project (or reopen this panel to auto-load)\n' +
-                                    '3) Keep “Rescale intensities with thresholds” checked\n\n' +
-                                    'Or Load thresholds CSV… if you already have one.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                            tr('Phenotype mode needs thresholds from Phenotype Caller.\n\n1) Phenotype Caller → set gates → Apply classifications\n   (auto-saves phenotype_thresholds.csv next to the image entry)\n2) Data tab → Find from project (or reopen this panel to auto-load)\n3) Keep “Rescale intensities with thresholds” checked\n\nOr Load thresholds CSV… if you already have one.'))
                     return
                 }
                 if (method == 'phenotype' && !cbUseThr.isSelected()) {
                     state.running.set(false)
-                    Dialogs.showErrorMessage(PANEL_TITLE,
-                            'Phenotype mode needs “Rescale intensities with thresholds” checked,\n' +
-                                    'otherwise almost every cell looks marker-positive at gate 0.5.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                            tr('Phenotype mode needs “Rescale intensities with thresholds” checked,\notherwise almost every cell looks marker-positive at gate 0.5.'))
                     return
                 }
                 def script = findScimapScript()
                 if (script == null) {
                     def chooser = new FileChooser()
-                    chooser.setTitle('Locate scimap_run.py (ships next to this script)')
+                    chooser.setTitle(tr('Locate scimap_run.py (ships next to this script)'))
                     chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('Python', '*.py'))
                     script = chooser.showOpenDialog(qupath.getStage())
                     if (script == null) {
@@ -2464,7 +2721,7 @@ class SpatialFiguresPanel {
                 }
 
                 def dirChooser = new DirectoryChooser()
-                dirChooser.setTitle('Choose output folder for figures')
+                dirChooser.setTitle(tr('Choose output folder for figures'))
                 def outDir = dirChooser.showDialog(qupath.getStage())
                 if (outDir == null) {
                     state.running.set(false)
@@ -2482,15 +2739,16 @@ class SpatialFiguresPanel {
                 if (comboClusterScope.getValue() == 'Selected annotation') {
                     clusterScopeCells = cellsInScope()
                     if ((state.scopeAnns as List)?.isEmpty() || clusterScopeCells.isEmpty()) {
-                        Dialogs.showErrorMessage(PANEL_TITLE,
-                                'No annotation selected (or it has no cells). Select one, or choose "All cells".')
+                        Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                                tr('No annotation selected (or it has no cells). Select one, or choose "All cells".'))
                         btnRunCluster.setDisable(false)
+                        state.running.set(false)
                         return
                     }
                 }
 
                 clusterState.startMs = System.currentTimeMillis()
-                clusterState.stage = 'starting'
+                clusterState.stage = tr('starting')
                 clusterState.stopped = false
                 btnStopCluster.setDisable(false)
                 clusterTimer.playFromStart()
@@ -2525,17 +2783,19 @@ class SpatialFiguresPanel {
                         params.append('radius_um|').append(spinRadius.getValue()).append('\n')
                         params.append('leiden_resolution|').append(spinLeiden.getValue()).append('\n')
                         params.append('label_key|phenotype\n')
+                        // Language of scimap_run.py's own log lines
+                        params.append('lang|').append(I18n.lang()).append('\n')
                         new File(work, 'params.txt').setText(params.toString(), 'UTF-8')
 
-                        appendLog("Work dir: ${work.absolutePath}")
-                        appendLog("Output: ${outDir.absolutePath}")
-                        appendLog("Python: ${env.path}")
-                        appendLog("Method: ${method}" + (method == 'phenotype' ? " (${packedRules.n} rules)" : ''))
+                        appendLog(tr('Work dir: %s', work.absolutePath))
+                        appendLog(tr('Output: %s', outDir.absolutePath))
+                        appendLog(tr('Python: %s', env.path))
+                        appendLog(tr('Method: %s', tr(method as String)) + (method == 'phenotype' ? tr(' (%s rules)', packedRules.n) : ''))
                         def (int rc, String out) = ScimapFinder.run(
                                 [env.path, script.absolutePath, work.absolutePath], 3600,
                                 { p -> state.scimapProc = p },
                                 { line -> appendLog(line as String) })
-                        appendLog("Exit code: ${rc}")
+                        appendLog(tr('Exit code: %s', rc))
                         state.scimapProc = null
 
                         Platform.runLater {
@@ -2544,11 +2804,11 @@ class SpatialFiguresPanel {
                             long secs = (long) ((System.currentTimeMillis() - (clusterState.startMs as long)) / 1000)
                             def mmss = String.format('%d:%02d', (int) (secs / 60), (int) (secs % 60))
                             if (clusterState.stopped)
-                                labelClusterStatus.setText("Stopped after ${mmss}.")
+                                labelClusterStatus.setText(tr('Stopped after %s.', mmss))
                             else if (rc == 0)
-                                labelClusterStatus.setText("✓ Done in ${mmss} — figures in ${outDir.getName()} (Open output folder).")
+                                labelClusterStatus.setText(tr('✓ Done in %s — figures in %s (Open output folder).', mmss, outDir.getName()))
                             else
-                                labelClusterStatus.setText("✗ Failed (exit ${rc}) after ${mmss} — see log below.")
+                                labelClusterStatus.setText(tr('✗ Failed (exit %s) after %s — see log below.', rc, mmss))
                             state.lastOutDir = outDir
                             btnOpenOut.setDisable(false)
                             // Preview available PNGs
@@ -2630,26 +2890,26 @@ class SpatialFiguresPanel {
                                             legendProp.append(String.valueOf(ordinal.get(lab) as int)).append('\u001F').append(lab)
                                         }
                                         imageData.setProperty(CLUSTER_LEGEND_KEY, legendProp.toString())
-                                        appendLog("Wrote '${CLUSTER_MEAS}' on ${n} cells (ordinal 1..${uniq.size()}).")
+                                        appendLog(tr('Wrote \'%s\' on %s cells (ordinal 1..%s).', CLUSTER_MEAS, n, uniq.size()))
                                         if (nUmap > 0)
-                                            appendLog("Wrote UMAP ('${UMAP_MEAS_X}', '${UMAP_MEAS_Y}') on ${nUmap} cells — open Phenotyping → Phenotype viewer → Plot: UMAP.")
-                                        appendLog("Legend: ${uniq.collect { "${ordinal.get(it) as int}=${it}" }.join(', ')}")
-                                        appendLog('Name phenotypes from heatmap.png / cluster_summary.csv — QuPath combo classes are often too fine-grained; rare ones are merged to Other when Min cells/class > 0.')
+                                            appendLog(tr('Wrote UMAP (\'%s\', \'%s\') on %s cells — open Phenotyping → Phenotype viewer → Plot: UMAP.', UMAP_MEAS_X, UMAP_MEAS_Y, nUmap))
+                                        appendLog(tr('Legend: %s', uniq.collect { "${ordinal.get(it) as int}=${it}" }.join(', ')))
+                                        appendLog(tr('Name phenotypes from heatmap.png / cluster_summary.csv — QuPath combo classes are often too fine-grained; rare ones are merged to Other when Min cells/class > 0.'))
                                     }
                                 } catch (Exception wbEx) {
-                                    appendLog("WARN|write-back failed: ${wbEx.message}")
+                                    appendLog(tr('WARN|write-back failed: %s', wbEx.message))
                                     wbEx.printStackTrace()
                                 }
                             }
                             if (rc == 0)
-                                Dialogs.showInfoNotification(PANEL_TITLE, "Figures written to ${outDir.getName()}")
+                                Dialogs.showInfoNotification(tr(PANEL_TITLE), tr('Figures written to %s', outDir.getName()))
                             else
-                                Dialogs.showErrorMessage(PANEL_TITLE, "scimap run failed (exit ${rc}). See the log.")
+                                Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('scimap run failed (exit %s). See the log.', rc))
                         }
                     } catch (Exception ex) {
-                        appendLog("ERROR: ${ex.message}")
+                        appendLog(tr('ERROR: %s', ex.message))
                         Platform.runLater {
-                            Dialogs.showErrorMessage(PANEL_TITLE, ex.message ?: ex.toString())
+                            Dialogs.showErrorMessage(tr(PANEL_TITLE), ex.message ?: ex.toString())
                         }
                     } finally {
                         state.running.set(false)
@@ -2658,8 +2918,8 @@ class SpatialFiguresPanel {
                             clusterTimer.stop()
                             btnStopCluster.setDisable(true)
                             btnRunCluster.setDisable(false)
-                            if (labelClusterStatus.getText()?.startsWith('Running'))
-                                labelClusterStatus.setText('Stopped or errored — see log.')
+                            if (labelClusterStatus.getText()?.startsWith(tr('Running…')))
+                                labelClusterStatus.setText(tr('Stopped or errored — see log.'))
                         }
                     }
                 }
@@ -2670,7 +2930,7 @@ class SpatialFiguresPanel {
                 try {
                     java.awt.Desktop.getDesktop().open(state.lastOutDir as File)
                 } catch (Exception ex) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, ex.message)
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), ex.message)
                 }
             })
 
@@ -2679,17 +2939,17 @@ class SpatialFiguresPanel {
                     comboPython,
                     labelPyAdvice,
                     new Separator(),
-                    new HBox(10, new Label('Label source:'), comboMethod,
-                            new Label('Min cells/class:'), spinMinClass,
-                            new Label('Leiden res:'), spinLeiden,
-                            new Label('Interaction radius µm:'), spinRadius),
+                    new HBox(10, new Label(tr('Label source:')), comboMethod,
+                            new Label(tr('Min cells/class:')), spinMinClass,
+                            new Label(tr('Leiden res:')), spinLeiden,
+                            new Label(tr('Interaction radius µm:')), spinRadius),
                     new HBox(10, cbUseThr, cbUmap, cbInteract, cbWriteBack),
-                    new Label('phenotype = your marker rules (recommended). classification = QuPath combo classes. leiden = unsupervised.'),
+                    new Label(tr('phenotype = your marker rules (recommended). classification = QuPath combo classes. leiden = unsupervised.')),
                     rulesPanel,
-                    new HBox(8, new Label('Cells:'), comboClusterScope, btnRunCluster, btnStopCluster, btnOpenOut),
+                    new HBox(8, new Label(tr('Cells:')), comboClusterScope, btnRunCluster, btnStopCluster, btnOpenOut),
                     labelClusterStatus,
                     logArea,
-                    new Label('Previews'),
+                    new Label(tr('Previews')),
                     new ScrollPane(previewBox))
             clusterBox.setPadding(new Insets(10))
             VBox.setVgrow(logArea, Priority.ALWAYS)
@@ -2703,11 +2963,13 @@ class SpatialFiguresPanel {
 
             def tabs = new TabPane()
             tabs.getTabs().addAll(
-                    new Tab('Data', scrollData),
-                    new Tab('Distance', scrollDist),
-                    new Tab('Proportion', scrollProp),
-                    new Tab('Cluster (scimap)', scrollCluster))
+                    new Tab(tr('Data'), scrollData),
+                    new Tab(tr('Distance'), scrollDist),
+                    new Tab(tr('Proportion'), scrollProp),
+                    new Tab(tr('Cluster (scimap)'), scrollCluster))
             tabs.getTabs().each { it.setClosable(false) }
+            // The English name is the tab's id; its shown text may be translated
+            ['Data', 'Distance', 'Proportion', 'Cluster (scimap)'].eachWithIndex { String id, int i -> tabs.getTabs()[i].setUserData(id) }
 
             // Track the active tab so scope changes only recompute what is on screen, and
             // catch a stale tab up the moment it is shown.
@@ -2717,20 +2979,19 @@ class SpatialFiguresPanel {
                 else if (name == 'Proportion' && state.propStale) scheduleProp()
             }
             tabs.getSelectionModel().selectedItemProperty().addListener({ o, ov, nv ->
-                if (nv != null) onTabShown(nv.getText())
+                if (nv != null) onTabShown(nv.getUserData() as String)
             })
-            onTabShown(tabs.getSelectionModel().getSelectedItem()?.getText())
+            onTabShown(tabs.getSelectionModel().getSelectedItem()?.getUserData() as String)
 
             labelStatus.setText(
-                    'Follow selection (above) links Data export / Distance / Proportion to annotations clicked in QuPath. ' +
-                            'Data / Distance / Proportion need no Python; Cluster needs scimap.')
+                    tr('Follow selection (above) links Data export / Distance / Proportion to annotations clicked in QuPath. Data / Distance / Proportion need no Python; Cluster needs scimap.'))
 
             def root = new VBox(8, scopeBar, new Separator(), tabs, labelStatus)
             root.setPadding(new Insets(8))
             VBox.setVgrow(tabs, Priority.ALWAYS)
 
             def stage = new Stage()
-            stage.setTitle(PANEL_TITLE)
+            stage.setTitle(tr(PANEL_TITLE))
             stage.setScene(new Scene(root, 1080, 760))
             stage.setOnHidden({
                 try {

@@ -68,6 +68,114 @@ import qupath.lib.gui.QuPathGUI
 
 
 // ---------------------------------------------------------------------------
+// Language: English or Chinese. One preference shared by every tool in this
+// toolkit and by the extension, so switching it in one place switches all.
+//
+// Duplicated verbatim in each script (canonical copy: tools/i18n/I18n.groovy);
+// tools/check_i18n.py fails if a copy drifts.
+// ---------------------------------------------------------------------------
+
+class I18n {
+
+    static final String NODE = 'qupath/spatial-toolkit'
+    static final String KEY = 'language'
+
+    /**
+     * 'zh' or 'en'. Not set yet: Chinese when the operating system's language
+     * is Chinese. Read from user.language, which the JVM takes from the system
+     * at start-up; QuPath may change the default Locale for number formatting.
+     */
+    static String lang() {
+        String v = null
+        try {
+            v = java.util.prefs.Preferences.userRoot().node(NODE).get(KEY, null)
+        } catch (Throwable ignored) {
+        }
+        if (v == 'zh' || v == 'en')
+            return v
+        String sys = System.getProperty('user.language') ?: Locale.getDefault().getLanguage()
+        return sys == 'zh' ? 'zh' : 'en'
+    }
+
+    static void setLang(String v) {
+        java.util.prefs.Preferences.userRoot().node(NODE).put(KEY, v == 'zh' ? 'zh' : 'en')
+    }
+
+    static boolean zh() {
+        return lang() == 'zh'
+    }
+
+    /**
+     * The text to show for an English source string: its Chinese entry when the
+     * language is Chinese, otherwise the English itself. A missing entry falls
+     * back to English, so an untranslated string is never an error. Arguments
+     * fill %s placeholders after translation; with arguments, a literal percent
+     * sign must be written %%.
+     */
+    static String t(Map<String, String> table, String en, Object... args) {
+        String s = en
+        if (table != null && zh() && table.get(en) != null)
+            s = table.get(en)
+        if (args == null || args.length == 0)
+            return s
+        return String.format(Locale.ROOT, s, args)
+    }
+}
+
+
+class Zh {
+    static final Map<String, String> M = [
+        'Phenotype caller': '表型判定',
+        'Open an image before running this script.': '请先打开一张图像，再运行此脚本。',
+        'No detections found. Run cell detection first.': '未找到检测对象。请先运行细胞检测。',
+        'The cells carry no intensity measurements.\n\nCellpose and other segmentation tools produce outlines only. Add the\nintensities first — the Cellpose Bridge can do it with "Measure\nintensities after segmenting", or use Analyze -> Cell detection.': '这些细胞没有强度测量值。\n\nCellpose 等分割工具只生成轮廓。请先补上强度测量值：\n在 Cellpose 桥接 中勾选“分割后测量强度”（Measure intensities after segmenting），\n或使用 Analyze -> Cell detection。',
+        'Nucleus': '细胞核',
+        'Cytoplasm': '细胞质',
+        'Membrane': '细胞膜',
+        'Cell': '整个细胞',
+        'Whole object (no compartments)': '整个对象（无区室）',
+        'Log scale': '对数坐标',
+        'Use': '使用',
+        'Compartment': '区室',
+        'Measurement': '测量值',
+        'Threshold': '阈值',
+        'Positive': '阳性',
+        'Adjust image to threshold': '按阈值调整图像显示',
+        'Outline positive cells': '勾勒阳性细胞',
+        'Intensity': '强度',
+        'Cell count': '细胞数',
+        'Select a marker row to see its histogram.': '选中一行 marker 即可查看其直方图。',
+        'Set': '设定',
+        'No values found for %s': '%s 没有任何数值',
+        'Intensity (log scale)': '强度（对数坐标）',
+        'threshold = %.4f  (drag me)': '阈值 = %.4f（可拖动）',
+        '%s   n=%s   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %s (%s)': '%s   n=%s   最小 %.4f   中位数 %.4f   p99 %.4f   最大 %.4f   阳性 %s（%s）',
+        'Otsu could not find a split for this marker.': 'Otsu 无法为这个 marker 找到分割点。',
+        'Enter a number for the threshold.': '阈值请输入一个数字。',
+        '%s has no %s measurement.\n\nMeasure that compartment first — the Cellpose Bridge does it when\nthe cytoplasm expansion is greater than 0.': '%s 没有“%s”的测量值。\n\n请先测量该区室：Cellpose 桥接 在细胞质扩展\n大于 0 时会测量它。',
+        'Set all markers to': '全部 marker 设为',
+        'Left unchanged, no %s measurement: %s': '以下 marker 没有“%s”的测量值，保持不变：%s',
+        'Otsu for all markers': '全部 marker 用 Otsu',
+        'optional class for cells with no positive marker': '可选：没有任何阳性 marker 的细胞归入此分类',
+        'Preview counts': '预览计数',
+        'Set a threshold for at least one marker first.': '请先为至少一个 marker 设定阈值。',
+        '(unclassified)': '（未分类）',
+        'Would assign — ': '预计分配：',
+        '   … and %s more': '   … 另有 %s 类',
+        'Apply classifications': '应用分类',
+        ' Thresholds auto-saved for Spatial Figures (%s).': '阈值已自动保存，供空间作图使用（%s）。',
+        ' Open a project image so thresholds can be auto-saved for Spatial Figures.': '请打开项目中的图像，阈值才能自动保存供空间作图使用。',
+        'Classified %s cells into %s classes.': '已将 %s 个细胞分为 %s 类。',
+        'Threshold:': '阈值：',
+        'Or set it per marker in the Compartment column.': '也可在“区室”列中逐个 marker 设置。',
+        'Negative class:': '阴性分类：',
+        '%s cells   ·   %s markers detected from the image channels   ·   compartments available: %s': '%s 个细胞   ·   从图像通道识别出 %s 个 marker   ·   可用区室：%s',
+        'Drag the threshold line on the chart. Outlines follow the cells in the current view while you drag; counts, the table and the rest of the slide update when you release. With the preview switches ticked, only DAPI and this marker are shown, everything below the threshold is blacked out, and passing cells are outlined.': '在图上拖动阈值线。拖动时轮廓只跟随当前视野中的细胞；松开鼠标后，计数、表格和整张切片的其余部分才会更新。勾选预览开关后，只显示 DAPI 和当前 marker，低于阈值的部分全部变黑，并勾勒出超过阈值的细胞。',
+    ]
+}
+
+
+// ---------------------------------------------------------------------------
 // Thresholding
 // ---------------------------------------------------------------------------
 
@@ -326,6 +434,8 @@ class PhenotypeCallerPanel {
     private static final WHOLE_OBJECT = 'Whole object (no compartments)'
 
     static void show(QuPathGUI gui, Closure present = null) {
+        def tr = { String en, Object... args -> I18n.t(Zh.M, en, args) }
+
         /**
          * Outlines the cells that pass the current gate.
          *
@@ -393,12 +503,12 @@ class PhenotypeCallerPanel {
         def qupath = gui
         def viewer = getCurrentViewer()
         if (viewer == null || viewer.getImageData() == null) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'Open an image before running this script.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Open an image before running this script.'))
             return
         }
         def detections = viewer.getHierarchy().getDetectionObjects()
         if (detections.isEmpty()) {
-            Dialogs.showErrorMessage(PANEL_TITLE, 'No detections found. Run cell detection first.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('No detections found. Run cell detection first.'))
             return
         }
 
@@ -429,11 +539,8 @@ class PhenotypeCallerPanel {
         }.toList().sort()
 
         if (intensityMeasurements.isEmpty()) {
-            Dialogs.showErrorMessage(PANEL_TITLE,
-                    'The cells carry no intensity measurements.\n\n' +
-                            'Cellpose and other segmentation tools produce outlines only. Add the\n' +
-                            'intensities first — the Cellpose Bridge can do it with "Measure\n' +
-                            'intensities after segmenting", or use Analyze -> Cell detection.')
+            Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                    tr('The cells carry no intensity measurements.\n\nCellpose and other segmentation tools produce outlines only. Add the\nintensities first — the Cellpose Bridge can do it with "Measure\nintensities after segmenting", or use Analyze -> Cell detection.'))
             return
         }
 
@@ -467,10 +574,14 @@ class PhenotypeCallerPanel {
         Platform.runLater {
 
             for (Window w : new ArrayList<Window>(Window.getWindows()))
-                if (w instanceof Stage && PANEL_TITLE == ((Stage) w).getTitle())
+                if (w instanceof Stage && (PANEL_TITLE == ((Stage) w).getTitle() || Zh.M[PANEL_TITLE] == ((Stage) w).getTitle()))
                     ((Stage) w).close()
 
-            def cbLog = new CheckBox('Log scale')
+            // Compartment names are compared, saved and written to CSV in English;
+            // only what is shown is translated.
+            def compConverter = [toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>
+
+            def cbLog = new CheckBox(tr('Log scale'))
             cbLog.setSelected(true)
             def cbLog2 = cbLog
 
@@ -478,7 +589,7 @@ class PhenotypeCallerPanel {
             table.setEditable(true)
             table.setPrefHeight(240)
 
-            def colUse = new TableColumn<MarkerRow, Boolean>('Use')
+            def colUse = new TableColumn<MarkerRow, Boolean>(tr('Use'))
             colUse.setCellValueFactory({ c -> c.getValue().useProperty() })
             colUse.setCellFactory(javafx.scene.control.cell.CheckBoxTableCell.forTableColumn(colUse))
             colUse.setEditable(true)
@@ -491,22 +602,22 @@ class PhenotypeCallerPanel {
             // Editable per marker rather than one setting for the whole panel: which
             // compartment a marker lives in is a property of the marker, so a panel
             // mixing nuclear FoxP3 with membranous CD8 needs both at once.
-            def colComp = new TableColumn<MarkerRow, String>('Compartment')
+            def colComp = new TableColumn<MarkerRow, String>(tr('Compartment'))
             colComp.setCellValueFactory({ c -> c.getValue().compartmentProperty() })
-            colComp.setCellFactory(javafx.scene.control.cell.ComboBoxTableCell.forTableColumn(
+            colComp.setCellFactory(javafx.scene.control.cell.ComboBoxTableCell.forTableColumn(compConverter,
                     javafx.collections.FXCollections.observableArrayList(compartmentsPresent)))
             colComp.setEditable(true)
             colComp.setPrefWidth(105)
 
-            def colMeas = new TableColumn<MarkerRow, String>('Measurement')
+            def colMeas = new TableColumn<MarkerRow, String>(tr('Measurement'))
             colMeas.setCellValueFactory({ c -> c.getValue().measurementProperty() })
             colMeas.setPrefWidth(260)
 
-            def colThr = new TableColumn<MarkerRow, Number>('Threshold')
+            def colThr = new TableColumn<MarkerRow, Number>(tr('Threshold'))
             colThr.setCellValueFactory({ c -> c.getValue().thresholdProperty() })
             colThr.setPrefWidth(100)
 
-            def colPos = new TableColumn<MarkerRow, Number>('Positive')
+            def colPos = new TableColumn<MarkerRow, Number>(tr('Positive'))
             colPos.setCellValueFactory({ c -> c.getValue().positiveProperty() })
             colPos.setPrefWidth(80)
 
@@ -595,9 +706,9 @@ class PhenotypeCallerPanel {
             // and outlining the passing cells answer different questions and the user
             // may want either without the other -- and QuPath's own "Show detections"
             // does not reach a custom overlay, so the outlines need their own toggle.
-            def cbAdjustDisplay = new CheckBox('Adjust image to threshold')
+            def cbAdjustDisplay = new CheckBox(tr('Adjust image to threshold'))
             cbAdjustDisplay.setSelected(true)
-            def cbOutline = new CheckBox('Outline positive cells')
+            def cbOutline = new CheckBox(tr('Outline positive cells'))
             cbOutline.setSelected(true)
 
             def gateOverlay = new GateOverlay(viewer.getOverlayOptions())
@@ -812,22 +923,22 @@ class PhenotypeCallerPanel {
 
             // ---- chart ----------------------------------------------------------
             def xAxis = new NumberAxis()
-            xAxis.setLabel('Intensity')
+            xAxis.setLabel(tr('Intensity'))
             def yAxis = new NumberAxis()
-            yAxis.setLabel('Cell count')
+            yAxis.setLabel(tr('Cell count'))
             def chart = new AreaChart<Number, Number>(xAxis, yAxis)
             chart.setCreateSymbols(false)
             chart.setAnimated(false)
             chart.setLegendVisible(true)
             chart.setPrefHeight(300)
 
-            def labelStatus = new Label('Select a marker row to see its histogram.')
+            def labelStatus = new Label(tr('Select a marker row to see its histogram.'))
             labelStatus.setWrapText(true)
 
             def fieldThreshold = new TextField()
             fieldThreshold.setPrefWidth(110)
             def btnOtsu = new Button('Otsu')
-            def btnApplyThr = new Button('Set')
+            def btnApplyThr = new Button(tr('Set'))
 
             def countPositive = { MarkerRow row ->
                 def vals = valuesFor(row.getMeasurement())
@@ -852,7 +963,7 @@ class PhenotypeCallerPanel {
                     return
                 def vals = valuesFor(row.getMeasurement())
                 if (vals.isEmpty()) {
-                    labelStatus.setText("No values found for ${row.getMeasurement()}")
+                    labelStatus.setText(tr('No values found for %s', row.getMeasurement()))
                     return
                 }
                 boolean log = cbLog2.isSelected()
@@ -861,7 +972,7 @@ class PhenotypeCallerPanel {
                 s.setName("${row.getMarker()}  (n=${vals.size()})")
                 hist.each { h -> s.getData().add(new XYChart.Data<Number, Number>((Number) h[0], (Number) h[1])) }
                 chart.getData().add(s)
-                xAxis.setLabel(log ? 'Intensity (log scale)' : 'Intensity')
+                xAxis.setLabel(log ? tr('Intensity (log scale)') : tr('Intensity'))
 
                 double t = row.getThreshold()
                 if (!Double.isNaN(t)) {
@@ -869,7 +980,7 @@ class PhenotypeCallerPanel {
                     // Bin centres are in axis space, so the line has to be too
                     double tAxis = Gate.toAxis(t, log)
                     def line = new XYChart.Series<Number, Number>()
-                    line.setName(String.format('threshold = %.4f  (drag me)', t))
+                    line.setName(tr('threshold = %.4f  (drag me)', t))
                     line.getData().add(new XYChart.Data<Number, Number>((Number) tAxis, (Number) 0d))
                     line.getData().add(new XYChart.Data<Number, Number>((Number) tAxis, (Number) maxCount))
                     chart.getData().add(line)
@@ -883,8 +994,8 @@ class PhenotypeCallerPanel {
                         p99   : sorted[(int) Math.min(sorted.size() - 1, sorted.size() * 0.99)],
                         max   : sorted[-1]
                 ]
-                labelStatus.setText(String.format(
-                        '%s   n=%d   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %d (%s)',
+                labelStatus.setText(tr(
+                        '%s   n=%s   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %s (%s)',
                         row.getMarker(), state.histStats.n, state.histStats.min, state.histStats.median,
                         state.histStats.p99, state.histStats.max,
                         row.getPositive(), row.getPercent()))
@@ -894,8 +1005,8 @@ class PhenotypeCallerPanel {
                 def s = state.histStats
                 if (row == null || s == null)
                     return
-                labelStatus.setText(String.format(
-                        '%s   n=%d   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %d (%s)',
+                labelStatus.setText(tr(
+                        '%s   n=%s   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %s (%s)',
                         row.getMarker(), s.n, s.min, s.median, s.p99, s.max,
                         row.getPositive(), row.getPercent()))
             }
@@ -907,7 +1018,7 @@ class PhenotypeCallerPanel {
                 double tAxis = Gate.toAxis(t, cbLog2.isSelected())
                 series.getData().get(0).setXValue(tAxis)
                 series.getData().get(1).setXValue(tAxis)
-                series.setName(String.format('threshold = %.4f  (drag me)', t))
+                series.setName(tr('threshold = %.4f  (drag me)', t))
             }
 
             def selected = { table.getSelectionModel().getSelectedItem() }
@@ -1002,7 +1113,7 @@ class PhenotypeCallerPanel {
                 if (row == null) return
                 double t = Gate.otsu(valuesFor(row.getMeasurement()), cbLog2.isSelected(), 512)
                 if (Double.isNaN(t)) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Otsu could not find a split for this marker.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Otsu could not find a split for this marker.'))
                     return
                 }
                 row.setThreshold(t)
@@ -1022,7 +1133,7 @@ class PhenotypeCallerPanel {
                     drawChart(row)
                     applyPreview(row)
                 } catch (NumberFormatException ignored) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Enter a number for the threshold.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Enter a number for the threshold.'))
                 }
             })
 
@@ -1055,10 +1166,8 @@ class PhenotypeCallerPanel {
                     // over.
                     Platform.runLater {
                         table.refresh()
-                        Dialogs.showErrorMessage(PANEL_TITLE,
-                                "${row.getMarker()} has no ${wanted} measurement.\n\n" +
-                                        'Measure that compartment first — the Cellpose Bridge does it when\n' +
-                                        'the cytoplasm expansion is greater than 0.')
+                        Dialogs.showErrorMessage(tr(PANEL_TITLE),
+                                tr('%s has no %s measurement.\n\nMeasure that compartment first — the Cellpose Bridge does it when\nthe cytoplasm expansion is greater than 0.', row.getMarker(), tr(wanted)))
                     }
                     return
                 }
@@ -1079,9 +1188,10 @@ class PhenotypeCallerPanel {
             }
 
             def comboAllComp = new ComboBox<String>()
+            comboAllComp.setConverter(compConverter)
             comboAllComp.getItems().addAll(compartmentsPresent)
             comboAllComp.getSelectionModel().select(defaultCompartment)
-            def btnAllComp = new Button('Set all markers to')
+            def btnAllComp = new Button(tr('Set all markers to'))
             btnAllComp.setOnAction({ e ->
                 String c = comboAllComp.getValue()
                 if (c == null)
@@ -1094,11 +1204,11 @@ class PhenotypeCallerPanel {
                         row.setCompartment(c)
                 }
                 if (!skipped.isEmpty())
-                    Dialogs.showInfoNotification(PANEL_TITLE,
-                            "Left unchanged, no ${c} measurement: ${skipped.join(', ')}")
+                    Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                            tr('Left unchanged, no %s measurement: %s', tr(c), skipped.join(', ')))
             })
 
-            def btnOtsuAll = new Button('Otsu for all markers')
+            def btnOtsuAll = new Button(tr('Otsu for all markers'))
             btnOtsuAll.setOnAction({ e ->
                 rows.each { row ->
                     double t = Gate.otsu(valuesFor(row.getMeasurement()), cbLog2.isSelected(), 512)
@@ -1119,7 +1229,7 @@ class PhenotypeCallerPanel {
             // ---- apply ----------------------------------------------------------
 
             def fieldNegative = new TextField('')
-            fieldNegative.setPromptText('optional class for cells with no positive marker')
+            fieldNegative.setPromptText(tr('optional class for cells with no positive marker'))
             fieldNegative.setPrefWidth(260)
 
             // ---------------------------------------------------------------------
@@ -1220,18 +1330,18 @@ class PhenotypeCallerPanel {
                 return [assignment: assignment, counts: counts]
             }
 
-            def btnPreview = new Button('Preview counts')
+            def btnPreview = new Button(tr('Preview counts'))
             btnPreview.setOnAction({ e ->
                 def r = buildClasses()
                 if (r == null) {
-                    labelPreview.setText('Set a threshold for at least one marker first.')
+                    labelPreview.setText(tr('Set a threshold for at least one marker first.'))
                     return
                 }
                 def lines = r.counts.sort { -it.value }.collect { k, v ->
-                    String.format('%s: %d (%.1f%%)', k, v, 100.0 * v / detections.size())
+                    String.format('%s: %d (%.1f%%)', k == '(unclassified)' ? tr('(unclassified)') : k, v, 100.0 * v / detections.size())
                 }
-                labelPreview.setText('Would assign — ' + lines.take(14).join('   ') +
-                        (lines.size() > 14 ? "   … and ${lines.size() - 14} more" : ''))
+                labelPreview.setText(tr('Would assign — ') + lines.take(14).join('   ') +
+                        (lines.size() > 14 ? tr('   … and %s more', lines.size() - 14) : ''))
             })
 
             def thresholdsCsvText = {
@@ -1275,11 +1385,11 @@ class PhenotypeCallerPanel {
                 return file
             }
 
-            def btnApply = new Button('Apply classifications')
+            def btnApply = new Button(tr('Apply classifications'))
             btnApply.setOnAction({ e ->
                 def r = buildClasses()
                 if (r == null) {
-                    Dialogs.showErrorMessage(PANEL_TITLE, 'Set a threshold for at least one marker first.')
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Set a threshold for at least one marker first.'))
                     return
                 }
                 r.assignment.each { det, pc -> det.setPathClass(pc) }
@@ -1288,24 +1398,24 @@ class PhenotypeCallerPanel {
                 getCurrentViewer().repaintEntireImage()
                 def saved = autoSaveThresholds()
                 def extra = saved != null
-                        ? " Thresholds auto-saved for Spatial Figures (${saved.getName()})."
-                        : ' Open a project image so thresholds can be auto-saved for Spatial Figures.'
-                Dialogs.showInfoNotification(PANEL_TITLE,
-                        "Classified ${r.assignment.size()} cells into ${r.counts.size()} classes.${extra}")
+                        ? tr(' Thresholds auto-saved for Spatial Figures (%s).', saved.getName())
+                        : tr(' Open a project image so thresholds can be auto-saved for Spatial Figures.')
+                Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                        tr('Classified %s cells into %s classes.', r.assignment.size(), r.counts.size()) + extra)
             })
 
             // ---- layout ---------------------------------------------------------
 
-            def thrBox = new HBox(6, new Label('Threshold:'), fieldThreshold, btnApplyThr, btnOtsu,
+            def thrBox = new HBox(6, new Label(tr('Threshold:')), fieldThreshold, btnApplyThr, btnOtsu,
                     new Separator(javafx.geometry.Orientation.VERTICAL), btnOtsuAll, cbLog2,
                     new Separator(javafx.geometry.Orientation.VERTICAL), cbAdjustDisplay, cbOutline)
             thrBox.setAlignment(Pos.CENTER_LEFT)
 
             def compBox = new HBox(6, btnAllComp, comboAllComp,
-                    new Label('Or set it per marker in the Compartment column.'))
+                    new Label(tr('Or set it per marker in the Compartment column.')))
             compBox.setAlignment(Pos.CENTER_LEFT)
 
-            def negBox = new HBox(6, new Label('Negative class:'), fieldNegative)
+            def negBox = new HBox(6, new Label(tr('Negative class:')), fieldNegative)
             negBox.setAlignment(Pos.CENTER_LEFT)
 
             def actions = new HBox(8, btnPreview, btnApply)
@@ -1314,13 +1424,13 @@ class PhenotypeCallerPanel {
             def root = new VBox(10)
             root.setPadding(new Insets(12))
             root.getChildren().addAll(
-                    new Label("${detections.size()} cells   ·   ${rows.size()} markers detected from the image channels" +
-                            "   ·   compartments available: ${compartmentsPresent.join(', ')}"),
+                    new Label(tr('%s cells   ·   %s markers detected from the image channels   ·   compartments available: %s',
+                            detections.size(), rows.size(), compartmentsPresent.collect { tr(it) }.join(', '))),
                     table,
                     compBox,
                     thrBox,
                     chart,
-                    new Label('Drag the threshold line on the chart. Outlines follow the cells in the current view while you drag; counts, the table and the rest of the slide update when you release. With the preview switches ticked, only DAPI and this marker are shown, everything below the threshold is blacked out, and passing cells are outlined.'),
+                    new Label(tr('Drag the threshold line on the chart. Outlines follow the cells in the current view while you drag; counts, the table and the rest of the slide update when you release. With the preview switches ticked, only DAPI and this marker are shown, everything below the threshold is blacked out, and passing cells are outlined.')),
                     labelStatus,
                     new Separator(),
                     negBox,
@@ -1333,7 +1443,7 @@ class PhenotypeCallerPanel {
             scroll.setFitToWidth(true)
 
             def stage = new Stage()
-            stage.setTitle(PANEL_TITLE)
+            stage.setTitle(tr(PANEL_TITLE))
             stage.initOwner(qupath.getStage())
             stage.setScene(new Scene(scroll, 900, 940))
             // Leave the image exactly as it was found
