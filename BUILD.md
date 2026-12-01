@@ -26,6 +26,17 @@ python tools/build_python_runtime.py --base "%APPDATA%\uv\python\cpython-3.10.20
 
 `--base` 是一个可搬移的 CPython 3.10（python-build-standalone，uv 管理的那份即可）。依赖按 `tools/python-runtime/requirements.txt` 精确安装（`--no-deps`，不重新解析），清单从验证过的环境 `uv pip freeze` 得到；升级 scimap 等依赖时改这个清单并重测。产物在 `releases/python-runtime/`：`spatial-toolkit-python/` 和 `spatial-toolkit-python-win64-<日期>.zip`（附 `.sha256`）。Spatial figures 在 `<QuPath 用户文件夹>/spatial-toolkit-python/python.exe` 找它。
 
+## 中英文
+
+界面文字的规则见脚本仓库 `tools/i18n/`：
+
+- 面板脚本里的每条用户可见文字写成 `tr('English')`（类里用 `I18n.t(Zh.M, 'English')`），中文放在脚本自己的 `class Zh` 表里，键就是英文原文。带变量用 `%s` 占位，不能把 GString 传给 `tr`。
+- `class I18n` 在每个脚本里逐字相同，标准版是 `tools/i18n/I18n.groovy`；术语统一见 `tools/i18n/GLOSSARY.md`。
+- 代码要比较、保存或写出的值（下拉框选项、标签页、测量值名、CSV 列名）保持英文，只翻显示：下拉框用 `StringConverter`（Map 强制转换，不要用匿名内部类），标签页用 `userData`。
+- 改完跑 `python tools/check_i18n.py`（脚本仓库），必须全部 PASS。
+- 扩展自己的窗口（Workflow、InstanSeg、结果图层、菜单、`tools/panel_hooks/` 注入的按钮）用 `qupath.ext.spatialtoolkit.Lang.t(...)`，中文在 `Lang.ZH`。
+- 语言保存在 Java Preferences `qupath/spatial-toolkit` → `language`（`en` / `zh`），未设置时跟随系统语言。
+
 ## 安装
 
 一键安装（等你关掉 QuPath → 把其他版本移到 `extension-backups\` → 运行 install.py → 核对 → 重启 QuPath）：

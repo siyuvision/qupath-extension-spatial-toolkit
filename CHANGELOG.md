@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.3.0
+
+- 全部面板支持中文 / 英文：界面文字、提示、错误信息和日志（包括 Cellpose 环境扫描、InstanSeg 分割步骤、scimap 聚类日志）。第一次使用跟随系统语言；Workflow 窗口左下角或菜单 `Spatial Toolkit` → `Language — 语言` 可随时切换，当前面板立即重新加载。
+- 测量值名称、分类名、环带标注名、CSV 列名和文件名两种语言下都保持英文，数据和下游分析不受语言影响。
+- 修复 Spatial figures 聚类页：选择"选中的标注"却没有选中标注时报错后，"运行"按钮之后一直无反应。
+
 ## 0.2.2
 
 - Cluster 页支持便携 Python 运行环境 `spatial-toolkit-python-win64-*.zip`：解压到 QuPath 用户文件夹（与 `extensions` 并列）后，打开 Cluster 页自动选中，不用装 Python、不用联网。没有便携环境时，自动选用上次用过的环境。
