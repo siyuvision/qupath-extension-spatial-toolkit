@@ -177,7 +177,14 @@ class Zh {
         'Class': '分类',
         'In gate': '门内',
         '%s of gate': '占门内 %s',
-        '%s of class': '占该分类 %s',
+        'All cells in scope': '范围内全部细胞',
+        'Cells:': '细胞：',
+        'Plot all cells in scope, or only the cells of a saved gate. A gate drawn while a gate is shown is nested in it.':
+                '画范围内的全部细胞，或只画某个已保存门里的细胞。在显示某个门时画的新门，会嵌套在这个门之下。',
+        'Gate %s: %s cells plotted': '门 %s：已绘制 %s 个细胞',
+        '%s: in %s (%s cells), %s are inside (%.1f%%); %.1f%% of all cells in scope':
+                '%s：在 %s（%s 个细胞）中有 %s 个在门内（%.1f%%）；占范围内全部细胞的 %.1f%%',
+        'Gate \'%s\' has nested gates (%s). Delete those first.': '门“%s”下还有嵌套的门（%s），请先删除它们。',
         'No cells in the gate.': '门内没有细胞。',
         'Show on image': '在图像上显示',
         'Outline colour of gated cells on the image': '门内细胞在图像上的轮廓颜色',
@@ -318,7 +325,11 @@ class ImageSettings {
 //
 // Stored with the axes it was drawn on, so its cells are the same whichever
 // axes are on screen later. Saved on the image as plain text, one record per
-// gate: x measurement, y measurement, log flag, "x,y;x,y;..." points.
+// gate: x measurement, y measurement, log flag, "x,y;x,y;..." points, and the
+// parent gate's name (empty for a gate drawn on all cells in scope).
+//
+// A gate with a parent is nested, as in flow cytometry: its cells are the
+// parent's cells that also fall inside its own polygon.
 // ---------------------------------------------------------------------------
 
 class CellGate {
@@ -330,6 +341,7 @@ class CellGate {
     String yMeas
     boolean log
     List<double[]> points = []
+    String parent
     private Path2D.Double cached
 
     Path2D.Double path() {
@@ -351,12 +363,12 @@ class CellGate {
     }
 
     CellGate named(String n) {
-        return new CellGate(name: n, xMeas: xMeas, yMeas: yMeas, log: log, points: points)
+        return new CellGate(name: n, xMeas: xMeas, yMeas: yMeas, log: log, points: points, parent: parent)
     }
 
     String encode() {
         def pts = points.collect { double[] p -> "${p[0]},${p[1]}" }.join(';')
-        return [xMeas, yMeas, String.valueOf(log), pts].join(SEP)
+        return [xMeas, yMeas, String.valueOf(log), pts, parent ?: ''].join(SEP)
     }
 
     static CellGate decode(String name, String text) {
@@ -370,8 +382,10 @@ class CellGate {
                 pts.add([Double.parseDouble(xy[0]), Double.parseDouble(xy[1])] as double[])
             }
             if (pts.size() < 3) return null
+            // Gates saved before nesting existed have four fields
             return new CellGate(name: name, xMeas: f[0], yMeas: f[1],
-                    log: Boolean.parseBoolean(f[2]), points: pts)
+                    log: Boolean.parseBoolean(f[2]), points: pts,
+                    parent: f.length > 4 && f[4] ? f[4] : null)
         } catch (Exception ignored) {
             return null
         }
@@ -583,6 +597,7 @@ class PhenotypeViewerPanel {
     private static final CLUSTER_MEAS = 'SpatialFigures: cluster'
     private static final CLUSTER_LEGEND_KEY = 'spatialtoolkit.cluster.legend.v1'
     private static final CURRENT_GATE = 'Current drawing'
+    private static final ALL_CELLS = 'All cells in scope'
     private static final MODE_MARKERS = 'Markers'
     private static final MODE_UMAP = 'UMAP'
     private static final MAX_DRAWN = 200000
@@ -687,7 +702,8 @@ class PhenotypeViewerPanel {
                 full       : null,
                 current    : null,     // the gate being drawn, not saved
                 gates      : new LinkedHashMap<String, CellGate>(),
-                active     : null,     // saved gate shown, or null for the current drawing
+                active     : null,
+                showIn     : null,     // saved gate whose cells are plotted (nested gating), or null for all     // saved gate shown, or null for the current drawing
                 members    : [],
                 drawing    : null,
                 panLast    : null,
@@ -779,16 +795,65 @@ class PhenotypeViewerPanel {
             return res
         }
 
-        /** Cells of the scope inside a gate, judged on the axes the gate was drawn on. */
+        /** The gates from the top level down to g. Stops at a missing parent or a loop. */
+        def gateChain = { CellGate g ->
+            def chain = []
+            def seen = new HashSet<String>()
+            if (g.name) seen.add(g.name)
+            def cur = g
+            while (cur != null) {
+                chain.add(0, cur)
+                if (!cur.parent || !seen.add(cur.parent))
+                    break
+                cur = state.gates[cur.parent]
+            }
+            return chain
+        }
+
+        /**
+         * Cells of the scope inside a gate, each level judged on the axes it was drawn
+         * on. A nested gate keeps only the cells that are also inside every gate above
+         * it. universe: the cells the gate was judged against (the parent's cells, or
+         * the whole scope), with values on its axes. parentCount: the parent's cells.
+         */
         def membersOf = { CellGate g ->
             if (g == null)
-                return [members: [], universe: 0, mask: null, data: null]
+                return [members: [], universe: 0, mask: null, data: null, parent: null, parentCount: 0]
+            def chain = gateChain(g)
+            Set<PathObject> allowed = null
+            for (int k = 0; k < chain.size() - 1; k++) {
+                CellGate level = chain[k]
+                def ld = axisData(level.xMeas, level.yMeas, level.log)
+                boolean[] lm = ScatterMath.inside(ld.tx as double[], ld.ty as double[], ld.n as int, level.path())
+                def next = new HashSet<PathObject>()
+                for (int i = 0; i < lm.length; i++) {
+                    PathObject c = ld.objs[i]
+                    if (lm[i] && (allowed == null || allowed.contains(c)))
+                        next.add(c)
+                }
+                allowed = next
+            }
             def d = axisData(g.xMeas, g.yMeas, g.log)
             boolean[] mask = ScatterMath.inside(d.tx as double[], d.ty as double[], d.n as int, g.path())
             def out = new ArrayList<PathObject>()
-            for (int i = 0; i < mask.length; i++)
-                if (mask[i]) out.add(d.objs[i])
-            return [members: out, universe: d.n, mask: mask, data: d]
+            int universe = 0
+            for (int i = 0; i < mask.length; i++) {
+                PathObject c = d.objs[i]
+                if (allowed != null && !allowed.contains(c)) {
+                    mask[i] = false
+                    continue
+                }
+                universe++
+                if (mask[i]) out.add(c)
+            }
+            return [members: out, universe: universe, mask: mask, data: d,
+                    parent: chain.size() > 1 ? chain[chain.size() - 2].name : null,
+                    parentCount: allowed == null ? 0 : allowed.size(), parentCells: allowed]
+        }
+
+        /** Saved gates whose parent is the named gate. */
+        def childrenOf = { String name ->
+            state.gates.values().findAll { it.parent == name }*.name
         }
 
         def activeGate = {
@@ -856,16 +921,24 @@ class PhenotypeViewerPanel {
 
             def annCount = "Gate ${g.name}: cells".toString()
             def annPct = "Gate ${g.name}: % of cells".toString()
+            def annParentPct = "Gate ${g.name}: % of parent".toString()
             def allAnns = new ArrayList<PathObject>(hierarchy.getAnnotationObjects())
             for (PathObject ann : allAnns)
-                ann.getMeasurementList().removeMeasurements(annCount, annPct)
+                ann.getMeasurementList().removeMeasurements(annCount, annPct, annParentPct)
             def universe = new HashSet<PathObject>(m.data.objs)
+            def parentSet = m.parentCells as Set<PathObject>
             def anns = state.scopeAnns as List<PathObject>
             for (PathObject ann : anns) {
-                def cs = cellsInAnnotation(ann).findAll { universe.contains(it) }
+                def annCells = cellsInAnnotation(ann)
+                def cs = annCells.findAll { universe.contains(it) }
                 int k = cs.count { inside.contains(it) } as int
                 ann.getMeasurementList().put(annCount, (double) k)
                 ann.getMeasurementList().put(annPct, cs.isEmpty() ? Double.NaN : 100d * k / cs.size())
+                // Nested gate: also its share of the parent's cells in this annotation
+                if (parentSet != null) {
+                    int p = annCells.count { parentSet.contains(it) } as int
+                    ann.getMeasurementList().put(annParentPct, p == 0 ? Double.NaN : 100d * k / p)
+                }
             }
             if (!allAnns.isEmpty())
                 hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, allAnns)
@@ -879,7 +952,8 @@ class PhenotypeViewerPanel {
             hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, detections)
             def allAnns = new ArrayList<PathObject>(hierarchy.getAnnotationObjects())
             for (PathObject ann : allAnns)
-                ann.getMeasurementList().removeMeasurements("Gate ${name}: cells".toString(), "Gate ${name}: % of cells".toString())
+                ann.getMeasurementList().removeMeasurements("Gate ${name}: cells".toString(), "Gate ${name}: % of cells".toString(),
+                        "Gate ${name}: % of parent".toString())
             if (!allAnns.isEmpty())
                 hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, allAnns)
         }
@@ -1008,6 +1082,27 @@ class PhenotypeViewerPanel {
             comboColour.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
             def btnResetView = new Button(tr('Reset zoom'))
 
+            // Which cells the plot shows: every cell in scope, or one saved gate's
+            // cells. Gates drawn while a gate is shown are nested in it.
+            def comboShowIn = new ComboBox<String>()
+            comboShowIn.setTooltip(new Tooltip(tr('Plot all cells in scope, or only the cells of a saved gate. A gate drawn while a gate is shown is nested in it.')))
+            def gatePath = { String name ->
+                def g = state.gates[name]
+                return g == null ? name : (gateChain(g)*.name).join(' › ')
+            }
+            comboShowIn.setConverter([toString: { String s -> s == null ? '' : (s == ALL_CELLS ? tr(ALL_CELLS) : gatePath(s)) },
+                                      fromString: { String s -> s }] as javafx.util.StringConverter<String>)
+            def refreshShowIn = {
+                boolean was = state.restoring
+                state.restoring = true
+                comboShowIn.getItems().setAll([ALL_CELLS] + (state.gates.keySet() as List))
+                comboShowIn.setValue(state.showIn != null && state.gates.containsKey(state.showIn) ? state.showIn : ALL_CELLS)
+                state.showIn = comboShowIn.getValue() == ALL_CELLS ? null : comboShowIn.getValue()
+                state.restoring = was
+            }
+            state.showIn = viewSettings['showIn'] ?: null
+            refreshShowIn()
+
             def markerNames = markers.keySet() as List
             def pick = { String saved, String fallback, List options ->
                 saved != null && options.contains(saved) ? saved : fallback
@@ -1026,7 +1121,8 @@ class PhenotypeViewerPanel {
                 if (state.restoring) return
                 def map = ImageSettings.load(imageData, VIEW_KEY)
                 map.putAll([mode: comboMode.getValue() ?: '', x: comboX.getValue() ?: '', y: comboY.getValue() ?: '',
-                            log: String.valueOf(cbLog.isSelected()), colour: comboColour.getValue() ?: ''])
+                            log: String.valueOf(cbLog.isSelected()), colour: comboColour.getValue() ?: '',
+                            showIn: state.showIn ?: ''])
                 ImageSettings.save(imageData, VIEW_KEY, map)
             }
 
@@ -1053,7 +1149,7 @@ class PhenotypeViewerPanel {
             }
             updateAxisControls()
 
-            def axisBar = new HBox(8, new Label(tr('Plot:')), comboMode, new Label('X:'), comboX, new Label('Y:'), comboY,
+            def axisBar = new HBox(8, new Label(tr('Cells:')), comboShowIn, new Label(tr('Plot:')), comboMode, new Label('X:'), comboX, new Label('Y:'), comboY,
                     cbLog, new Label(tr('Colour by:')), comboColour, btnResetView)
             axisBar.setAlignment(Pos.CENTER_LEFT)
 
@@ -1144,6 +1240,33 @@ class PhenotypeViewerPanel {
                     return
                 }
                 def d = axisData(ax.x, ax.y, ax.log)
+                // Nested gating: keep only the cells of the gate being shown
+                def shownGate = state.showIn ? state.gates[state.showIn] : null
+                int shownTotal = 0
+                if (shownGate != null) {
+                    def keep = new HashSet<PathObject>(membersOf(shownGate).members as List<PathObject>)
+                    shownTotal = keep.size()
+                    int dn = d.n as int
+                    double[] frx = new double[dn]
+                    double[] fry = new double[dn]
+                    double[] ftx = new double[dn]
+                    double[] fty = new double[dn]
+                    def fobjs = new ArrayList<PathObject>()
+                    int m = 0
+                    for (int i = 0; i < dn; i++) {
+                        PathObject c = d.objs[i]
+                        if (!keep.contains(c)) continue
+                        fobjs.add(c)
+                        frx[m] = d.rx[i] as double
+                        fry[m] = d.ry[i] as double
+                        ftx[m] = d.tx[i] as double
+                        fty[m] = d.ty[i] as double
+                        m++
+                    }
+                    d = [objs: fobjs, n: m, excluded: shownTotal - m,
+                         rx: Arrays.copyOf(frx, m), ry: Arrays.copyOf(fry, m),
+                         tx: Arrays.copyOf(ftx, m), ty: Arrays.copyOf(fty, m)]
+                }
                 int n = d.n as int
                 int[] order = new int[n]
                 for (int i = 0; i < n; i++) order[i] = i
@@ -1189,7 +1312,7 @@ class PhenotypeViewerPanel {
                 state.plot = [axes: ax, data: d, col: null, order: order, tX: tX, tY: tY, quad: [pp, pn, np, nn]]
                 recolour()
                 int drawn = Math.min(n, MAX_DRAWN)
-                labelStatus.setText(tr('%s cells plotted', n) +
+                labelStatus.setText((shownGate != null ? tr('Gate %s: %s cells plotted', gatePath(state.showIn), n) : tr('%s cells plotted', n)) +
                         (d.excluded > 0 ? tr(', %s left out for a missing value', d.excluded) : '') +
                         (n > MAX_DRAWN ? tr('. Showing a sample of about %s; gates always count every cell.', drawn) : tr('.')))
             }
@@ -1299,7 +1422,7 @@ class PhenotypeViewerPanel {
                 int gi = 0
                 state.gates.each { String name, CellGate g ->
                     def colour = Color.web(GATE_COLOURS[gi++ % GATE_COLOURS.size()])
-                    if (!g.sameAxes(ax.x as String, ax.y as String, log)) return
+                    if (!g.sameAxes(ax.x as String, ax.y as String, log) || g.parent != state.showIn) return
                     boolean isActive = state.active == name
                     strokeGate(gc, g, colour, isActive ? 2.5 : 1.2, isActive)
                     double[] first = g.points[0]
@@ -1307,7 +1430,7 @@ class PhenotypeViewerPanel {
                     gc.fillText(name, toSX(first[0]) + 4, toSY(first[1]) - 4)
                 }
                 def cur = state.current as CellGate
-                if (cur != null && cur.sameAxes(ax.x as String, ax.y as String, log))
+                if (cur != null && cur.sameAxes(ax.x as String, ax.y as String, log) && cur.parent == state.showIn)
                     strokeGate(gc, cur, Color.BLACK, state.active == null ? 2.0 : 1.0, state.active == null)
 
                 def dr = state.drawing
@@ -1393,7 +1516,7 @@ class PhenotypeViewerPanel {
             table.setPrefHeight(220)
             table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY)
             // '%s' filled with a percent sign: a bare "% o" would read as a format specifier
-            [tr('Class'), tr('In gate'), tr('%s of gate', '%'), tr('%s of class', '%')].eachWithIndex { String title, int idx ->
+            [tr('Class'), tr('In gate'), tr('%s of gate', '%')].eachWithIndex { String title, int idx ->
                 def col = new TableColumn<List, String>(title)
                 col.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[idx] as String) })
                 col.setSortable(false)
@@ -1447,8 +1570,15 @@ class PhenotypeViewerPanel {
                     String name = g.name ?: tr(CURRENT_GATE)
                     def p = state.plot
                     boolean onScreen = p != null && g.sameAxes(p.axes.x as String, p.axes.y as String, p.axes.log as boolean)
-                    labelGate.setText(tr('%s: %d of %d cells (%.1f%%)', name, members.size(), universe,
-                            universe == 0 ? 0d : 100d * members.size() / universe) +
+                    int parentCount = m.parentCount as int
+                    int scopeCount = (state.scopeCells as List).size()
+                    String share = m.parent != null
+                            ? tr('%s: in %s (%s cells), %s are inside (%.1f%%); %.1f%% of all cells in scope', name, gatePath(m.parent as String),
+                            parentCount, members.size(), parentCount == 0 ? 0d : 100d * members.size() / parentCount,
+                            scopeCount == 0 ? 0d : 100d * members.size() / scopeCount)
+                            : tr('%s: %d of %d cells (%.1f%%)', name, members.size(), universe,
+                            universe == 0 ? 0d : 100d * members.size() / universe)
+                    labelGate.setText(share +
                             (onScreen ? '' : tr('\nDrawn on %s vs %s%s.', g.xMeas, g.yMeas, g.log ? tr(' (log)') : '')))
                 }
                 // Composition by classification
@@ -1457,17 +1587,9 @@ class PhenotypeViewerPanel {
                     def k = c.getPathClass()?.toString() ?: tr('Unclassified')
                     inGate.put(k, (inGate.get(k) ?: 0) + 1)
                 }
-                def total = new HashMap<String, Integer>()
-                if (m.data != null)
-                    for (PathObject c : (m.data.objs as List<PathObject>)) {
-                        def k = c.getPathClass()?.toString() ?: tr('Unclassified')
-                        total.put(k, (total.get(k) ?: 0) + 1)
-                    }
                 def rows = inGate.entrySet().sort { -it.value }.collect { e ->
-                    int t = total.get(e.key) ?: 0
                     [e.key, String.valueOf(e.value),
-                     String.format(Locale.ROOT, '%.1f', 100d * e.value / members.size()),
-                     t == 0 ? '' : String.format(Locale.ROOT, '%.1f', 100d * e.value / t)]
+                     String.format(Locale.ROOT, '%.1f', 100d * e.value / members.size())]
                 }
                 table.setItems(FXCollections.observableArrayList(rows))
 
@@ -1491,6 +1613,7 @@ class PhenotypeViewerPanel {
                 comboGate.setValue(select != null && state.gates.containsKey(select) ? select : CURRENT_GATE)
                 state.active = comboGate.getValue() == CURRENT_GATE ? null : comboGate.getValue()
                 state.restoring = false
+                refreshShowIn()
             }
 
             /** Put the axes back to the ones a saved gate was drawn on, if this image still has them. */
@@ -1521,8 +1644,16 @@ class PhenotypeViewerPanel {
                 if (state.restoring || now == null) return
                 state.active = now == CURRENT_GATE ? null : now
                 def g = activeGate()
-                if (g != null && state.active != null)
+                if (g != null && state.active != null) {
+                    if (g.parent != state.showIn) {
+                        state.showIn = g.parent
+                        refreshShowIn()
+                        saveView()
+                        rebuildPlot()
+                        redraw()
+                    }
                     applyAxesOf(g)
+                }
                 refreshActive()
             })
 
@@ -1543,6 +1674,11 @@ class PhenotypeViewerPanel {
                 redraw()
             }
             axesChangedRef.run = axesChanged
+            comboShowIn.valueProperty().addListener({ o, a, b ->
+                if (state.restoring || b == null) return
+                state.showIn = b == ALL_CELLS ? null : b
+                axesChanged(true)
+            })
             [comboMode, comboX, comboY].each { combo ->
                 combo.valueProperty().addListener({ o, a, b -> if (!state.restoring) axesChanged(true) })
             }
@@ -1615,7 +1751,8 @@ class PhenotypeViewerPanel {
                     drawOverlay()
                     return
                 }
-                state.current = new CellGate(name: null, xMeas: ax.x, yMeas: ax.y, log: ax.log as boolean, points: poly)
+                state.current = new CellGate(name: null, xMeas: ax.x, yMeas: ax.y, log: ax.log as boolean, points: poly,
+                        parent: state.showIn)
                 refreshGateCombo(null)
                 refreshActive()
             })
@@ -1671,6 +1808,11 @@ class PhenotypeViewerPanel {
             btnDelete.setOnAction({ e ->
                 def name = state.active
                 if (name == null) return
+                def nested = childrenOf(name)
+                if (!nested.isEmpty()) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Gate \'%s\' has nested gates (%s). Delete those first.', name, nested.join(', ')))
+                    return
+                }
                 if (!Dialogs.showConfirmDialog(tr(PANEL_TITLE), tr('Delete gate \'%s\' and its measurements?', name)))
                     return
                 removeGateMeasurements(name)
@@ -1684,8 +1826,13 @@ class PhenotypeViewerPanel {
                 }
                 state.gates.remove(name)
                 saveGates()
+                boolean wasShown = state.showIn == name
                 refreshGateCombo(null)
-                refreshActive()
+                // The deleted gate was the population on screen: back to all cells
+                if (wasShown)
+                    axesChanged(false)
+                else
+                    refreshActive()
             })
 
             btnAddClass.setOnAction({ e ->
