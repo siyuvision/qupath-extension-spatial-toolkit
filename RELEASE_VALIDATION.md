@@ -1,3 +1,23 @@
+# 0.4.1 验证记录
+
+表型判定的区室下拉框。
+
+环境：Windows、QuPath 0.7.0、JDK 25。另起一个独立 QuPath 实例打开课程项目的 LuCa 1x1，InstanSeg 分割（7,091 个细胞），用候选 JAR 在英文和中文界面下操作；测试后不保存，数据文件未被改写。
+
+| 检查 | 实测 |
+|---|---|
+| 界面 | 每行区室列直接显示带箭头的下拉框；表格下方已无 `Set all markers to` |
+| 下拉列表 | CD8 列出 Nucleus、Cytoplasm、Membrane、Cell（中文：细胞核、细胞质、细胞膜、整个细胞） |
+| 鼠标在弹出列表点选 CD8 → Nucleus | 测量值 `Nucleus: CD8 (Opal 540): Mean`，阈值 1.2707 → 1.2421；该行自动选中；状态行"CD8: compartment set to Nucleus, threshold re-set by Otsu to 1.2421." |
+| 不点弹出列表、不按回车直接改值 PD1 → Membrane（旧版会被丢掉的情况） | 立即生效，阈值 6.0098 → 5.5244，阳性 1,957（27.6%） |
+| 中文界面 FoxP3 → 细胞核 | 阈值 1.1391 → 1.3232；状态行"FoxP3：区室改为细胞核，阈值已按 Otsu 重新计算为 1.3232。" |
+| 关闭面板再打开 | CD8 = Nucleus、PD1 = Membrane 及其阈值按存档恢复，恢复时不写确认行 |
+| 检查 / 构建 | check_i18n 6 / 6 PASS，lint 通过，脚本编译通过；shadowJar 成功，6 / 6 面板同步 |
+
+限制：未重启 QuPath 安装后复测。
+
+---
+
 # 0.4.0 验证记录
 
 表型查看器嵌套门。
