@@ -153,8 +153,7 @@ class Zh {
         'Otsu could not find a split for this marker.': 'Otsu 无法为这个 marker 找到分割点。',
         'Enter a number for the threshold.': '阈值请输入一个数字。',
         '%s has no %s measurement.\n\nMeasure that compartment first — the Cellpose Bridge does it when\nthe cytoplasm expansion is greater than 0.': '%s 没有“%s”的测量值。\n\n请先测量该区室：Cellpose 桥接 在细胞质扩展\n大于 0 时会测量它。',
-        'Set all markers to': '全部 marker 设为',
-        'Left unchanged, no %s measurement: %s': '以下 marker 没有“%s”的测量值，保持不变：%s',
+        '%s: compartment set to %s, threshold re-set by Otsu to %.4f.': '%s：区室改为%s，阈值已按 Otsu 重新计算为 %.4f。',
         'Otsu for all markers': '全部 marker 用 Otsu',
         'optional class for cells with no positive marker': '可选：没有任何阳性 marker 的细胞归入此分类',
         'Preview counts': '预览计数',
@@ -167,7 +166,6 @@ class Zh {
         ' Open a project image so thresholds can be auto-saved for Spatial Figures.': '请打开项目中的图像，阈值才能自动保存供空间作图使用。',
         'Classified %s cells into %s classes.': '已将 %s 个细胞分为 %s 类。',
         'Threshold:': '阈值：',
-        'Or set it per marker in the Compartment column.': '也可在“区室”列中逐个 marker 设置。',
         'Negative class:': '阴性分类：',
         '%s cells   ·   %s markers detected from the image channels   ·   compartments available: %s': '%s 个细胞   ·   从图像通道识别出 %s 个 marker   ·   可用区室：%s',
         'Drag the threshold line on the chart. Outlines follow the cells in the current view while you drag; counts, the table and the rest of the slide update when you release. With the preview switches ticked, only DAPI and this marker are shown, everything below the threshold is blacked out, and passing cells are outlined.': '在图上拖动阈值线。拖动时轮廓只跟随当前视野中的细胞；松开鼠标后，计数、表格和整张切片的其余部分才会更新。勾选预览开关后，只显示 DAPI 和当前 marker，低于阈值的部分全部变黑，并勾勒出超过阈值的细胞。',
@@ -363,6 +361,56 @@ class MarkerRow {
     void setCompartment(String v) { compartment.set(v) }
 }
 
+class CompartmentCell extends javafx.scene.control.TableCell<MarkerRow, String> {
+    private final javafx.scene.control.ComboBox<String> combo = new javafx.scene.control.ComboBox<String>()
+    private final Closure choices
+    private boolean updating = false
+
+    CompartmentCell(javafx.util.StringConverter<String> converter, Closure choices) {
+        this.choices = choices
+        combo.setConverter(converter)
+        combo.setMaxWidth(Double.MAX_VALUE)
+        combo.valueProperty().addListener({ o, ov, nv ->
+            if (updating || nv == null)
+                return
+            MarkerRow row = currentRow()
+            if (row == null || nv == row.getCompartment())
+                return
+            getTableView().getSelectionModel().select(row)
+            row.setCompartment((String) nv)
+        } as javafx.beans.value.ChangeListener)
+        setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY)
+    }
+
+    private MarkerRow currentRow() {
+        def tv = getTableView()
+        int i = getIndex()
+        if (tv == null || i < 0 || i >= tv.getItems().size())
+            return null
+        return tv.getItems().get(i)
+    }
+
+    @Override
+    protected void updateItem(String item, boolean empty) {
+        super.updateItem(item, empty)
+        MarkerRow row = currentRow()
+        if (empty || item == null || row == null) {
+            setGraphic(null)
+            return
+        }
+        updating = true
+        try {
+            List<String> wanted = (List<String>) choices.call(row.getChannel())
+            if (combo.getItems() != wanted)
+                combo.getItems().setAll(wanted)
+            combo.setValue(item)
+        } finally {
+            updating = false
+        }
+        setGraphic(combo)
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Remembering settings for one image
@@ -452,6 +500,13 @@ class PhenotypeCallerPanel {
          */
 
         /** One marker's gate: which measurement, what threshold, is it in use. */
+
+        /**
+         * The Compartment column: a drop-down that is always shown and takes effect
+         * the moment a compartment is picked. ComboBoxTableCell only committed on a
+         * click inside its pop-up or on Enter, so a choice made any other way looked
+         * taken but was dropped, and the threshold never changed.
+         */
 
         // ---------------------------------------------------------------------------
         // Discovering markers and measurements
@@ -602,12 +657,13 @@ class PhenotypeCallerPanel {
             // Editable per marker rather than one setting for the whole panel: which
             // compartment a marker lives in is a property of the marker, so a panel
             // mixing nuclear FoxP3 with membranous CD8 needs both at once.
+            // Each row lists only the compartments its channel was measured in; the
+            // closure is filled in below, once measurementFor exists.
+            def compChoices = [forChannel: null]
             def colComp = new TableColumn<MarkerRow, String>(tr('Compartment'))
             colComp.setCellValueFactory({ c -> c.getValue().compartmentProperty() })
-            colComp.setCellFactory(javafx.scene.control.cell.ComboBoxTableCell.forTableColumn(compConverter,
-                    javafx.collections.FXCollections.observableArrayList(compartmentsPresent)))
-            colComp.setEditable(true)
-            colComp.setPrefWidth(105)
+            colComp.setCellFactory({ col -> new CompartmentCell(compConverter, { String ch -> compChoices.forChannel(ch) }) })
+            colComp.setPrefWidth(120)
 
             def colMeas = new TableColumn<MarkerRow, String>(tr('Measurement'))
             colMeas.setCellValueFactory({ c -> c.getValue().measurementProperty() })
@@ -648,6 +704,12 @@ class PhenotypeCallerPanel {
             /** The compartments in which a given channel was actually measured. */
             def compartmentsForChannel = { String channel ->
                 return compartmentsPresent.findAll { measurementFor(channel, it) != null }
+            }
+            def choicesCache = [:]
+            compChoices.forChannel = { String channel ->
+                if (!choicesCache.containsKey(channel))
+                    choicesCache[channel] = compartmentsForChannel(channel)
+                return choicesCache[channel]
             }
 
             def rows = javafx.collections.FXCollections.observableArrayList()
@@ -1179,6 +1241,10 @@ class PhenotypeCallerPanel {
                     fieldThreshold.setText(Double.isNaN(t) ? '' : String.format('%.4f', t))
                     drawChart(row)
                     applyPreview(row)
+                    // Say so, so a change of compartment is never silent
+                    if (!state.restoring)
+                        labelStatus.setText(tr('%s: compartment set to %s, threshold re-set by Otsu to %.4f.',
+                                row.getMarker(), tr(row.getCompartment()), t) + '\n' + labelStatus.getText())
                 }
                 table.refresh()
             }
@@ -1186,27 +1252,6 @@ class PhenotypeCallerPanel {
             rows.each { row ->
                 row.compartmentProperty().addListener({ o, ov, nv -> applyCompartment(row, (String) ov) })
             }
-
-            def comboAllComp = new ComboBox<String>()
-            comboAllComp.setConverter(compConverter)
-            comboAllComp.getItems().addAll(compartmentsPresent)
-            comboAllComp.getSelectionModel().select(defaultCompartment)
-            def btnAllComp = new Button(tr('Set all markers to'))
-            btnAllComp.setOnAction({ e ->
-                String c = comboAllComp.getValue()
-                if (c == null)
-                    return
-                def skipped = []
-                rows.each { row ->
-                    if (measurementFor(row.getChannel(), c) == null)
-                        skipped.add(row.getMarker())
-                    else
-                        row.setCompartment(c)
-                }
-                if (!skipped.isEmpty())
-                    Dialogs.showInfoNotification(tr(PANEL_TITLE),
-                            tr('Left unchanged, no %s measurement: %s', tr(c), skipped.join(', ')))
-            })
 
             def btnOtsuAll = new Button(tr('Otsu for all markers'))
             btnOtsuAll.setOnAction({ e ->
@@ -1411,10 +1456,6 @@ class PhenotypeCallerPanel {
                     new Separator(javafx.geometry.Orientation.VERTICAL), cbAdjustDisplay, cbOutline)
             thrBox.setAlignment(Pos.CENTER_LEFT)
 
-            def compBox = new HBox(6, btnAllComp, comboAllComp,
-                    new Label(tr('Or set it per marker in the Compartment column.')))
-            compBox.setAlignment(Pos.CENTER_LEFT)
-
             def negBox = new HBox(6, new Label(tr('Negative class:')), fieldNegative)
             negBox.setAlignment(Pos.CENTER_LEFT)
 
@@ -1427,7 +1468,6 @@ class PhenotypeCallerPanel {
                     new Label(tr('%s cells   ·   %s markers detected from the image channels   ·   compartments available: %s',
                             detections.size(), rows.size(), compartmentsPresent.collect { tr(it) }.join(', '))),
                     table,
-                    compBox,
                     thrBox,
                     chart,
                     new Label(tr('Drag the threshold line on the chart. Outlines follow the cells in the current view while you drag; counts, the table and the rest of the slide update when you release. With the preview switches ticked, only DAPI and this marker are shown, everything below the threshold is blacked out, and passing cells are outlined.')),
