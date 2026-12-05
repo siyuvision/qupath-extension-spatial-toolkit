@@ -8,7 +8,11 @@ package qupath.ext.spatialtoolkit.panels.viewer
  * negative for one marker, or the cells of a saved gate; draw a gate with the
  * lasso or a rectangle and its cells are outlined on the image. The table
  * lists the classes of the cells in view: tick the ones to outline, and give
- * any of them its own colour.
+ * any of them its own colour. Under the plot, group statistics summarise every
+ * measurement of those cells.
+ *
+ * The panel only reads QuPath's selection (annotations set the scope); it
+ * never changes it.
  *
  * A gate is only a picture until it is saved. "Save gate" writes it into the
  * data QuPath itself counts and exports:
@@ -26,6 +30,7 @@ import javafx.application.Platform
 import javafx.beans.property.ReadOnlyStringWrapper
 import javafx.collections.FXCollections
 import javafx.geometry.Insets
+import javafx.geometry.Orientation
 import javafx.geometry.Pos
 import javafx.scene.Scene
 import javafx.scene.canvas.Canvas
@@ -34,17 +39,25 @@ import javafx.scene.control.CheckBox
 import javafx.scene.control.ColorPicker
 import javafx.scene.control.ComboBox
 import javafx.scene.control.ContentDisplay
+import javafx.scene.control.ContextMenu
 import javafx.scene.control.Label
+import javafx.scene.control.MenuItem
+import javafx.scene.control.SelectionMode
 import javafx.scene.control.Separator
+import javafx.scene.control.SplitPane
 import javafx.scene.control.TableCell
 import javafx.scene.control.TableColumn
 import javafx.scene.control.TableRow
 import javafx.scene.control.TableView
+import javafx.scene.control.TextField
 import javafx.scene.control.ToggleButton
 import javafx.scene.control.ToggleGroup
 import javafx.scene.control.Tooltip
 import javafx.scene.image.PixelFormat
 import javafx.scene.image.WritableImage
+import javafx.scene.input.Clipboard
+import javafx.scene.input.ClipboardContent
+import javafx.scene.input.KeyCode
 import javafx.scene.input.MouseButton
 import javafx.scene.layout.HBox
 import javafx.scene.layout.Pane
@@ -200,7 +213,6 @@ class Zh {
         'Gate \'%s\' has nested gates (%s). Delete those first.': '门“%s”下还有嵌套的门（%s），请先删除它们。',
         'No cells in the gate.': '门内没有细胞。',
         'Show on image': '在图像上显示',
-        'Select in QuPath': '在 QuPath 中选中',
         'Save gate…': '保存门…',
         'Delete gate': '删除门',
         'Add to classes': '加入分类',
@@ -214,8 +226,6 @@ class Zh {
         '\nDrawn on %s vs %s%s.': '\n绘制坐标：%s vs %s%s。',
         ' (log)': '（对数）',
         'Update gate measurements': '更新门测量值',
-        'Select %s cells in QuPath? This can take a moment.': '要在 QuPath 中选中 %s 个细胞吗？这可能需要一点时间。',
-        'Selected %s cells in QuPath.': '已在 QuPath 中选中 %s 个细胞。',
         'Name for this gate': '门名称',
         'Replace the saved gate \'%s\'?': '要替换已保存的门“%s”吗？',
         ' and on %s annotation(s)': '及 %s 个标注',
@@ -229,6 +239,19 @@ class Zh {
         'Saved %s cells to %s': '已将 %s 个细胞保存到 %s',
         'Gate': '门',
         'Composition': '分类组成',
+        'Group statistics — %s': '群体统计 — %s',
+        'Measurement': '测量值',
+        'Mean': '均值',
+        'Median': '中位数',
+        'SD': '标准差',
+        '%s of scope': '占范围 %s',
+        '%s of parent': '占上级 %s',
+        '%s classes': '%s 个分类',
+        'Computing…': '计算中…',
+        'No cells': '无细胞',
+        'Copy all': '复制全部',
+        'Filter': '筛选',
+        'n: cells with a value for this measurement. SD: sample standard deviation.': 'n：这个测量值有数值的细胞数。标准差为样本标准差。',
         'Left-drag: draw a gate · Scroll: zoom · Right-drag: pan': '左键拖动：画门 · 滚轮：缩放 · 右键拖动：平移',
     ]
 }
@@ -534,6 +557,63 @@ class ScatterMath {
 
 
 // ---------------------------------------------------------------------------
+// Group statistics: n, mean, median and SD of each measurement over a group of
+// cells. Statically compiled and spread over the cores: a whole slide is half
+// a million cells times some 175 measurements.
+// ---------------------------------------------------------------------------
+
+class GroupStats {
+
+    /** [n, mean, median, sample SD] of one measurement. Missing, NaN and infinite values are left out of all four. */
+    @groovy.transform.CompileStatic
+    static double[] summarise(List<PathObject> cells, String name) {
+        double[] buf = new double[cells.size()]
+        int n = 0
+        double sum = 0
+        for (PathObject c : cells) {
+            double v = c.getMeasurementList().getOrDefault(name, Double.NaN)
+            if (Double.isNaN(v) || Double.isInfinite(v)) continue
+            buf[n++] = v
+            sum += v
+        }
+        if (n == 0)
+            return [0d, Double.NaN, Double.NaN, Double.NaN] as double[]
+        double mean = sum / n
+        double ss = 0
+        for (int i = 0; i < n; i++) {
+            double d = buf[i] - mean
+            ss += d * d
+        }
+        Arrays.sort(buf, 0, n)
+        int half = n.intdiv(2)
+        double median = n % 2 == 1 ? buf[half] : (buf[half - 1] + buf[half]) / 2d
+        return [(double) n, mean, median, n > 1 ? Math.sqrt(ss / (n - 1)) : Double.NaN] as double[]
+    }
+
+    /** One result per name, in order. Null as soon as stale says the answer is no longer wanted. */
+    @groovy.transform.CompileStatic
+    static double[][] summariseAll(List<PathObject> cells, List<String> names, java.util.function.BooleanSupplier stale) {
+        double[][] out = new double[names.size()][]
+        java.util.stream.IntStream.range(0, names.size()).parallel().forEach({ int i ->
+            if (!stale.getAsBoolean())
+                out[i] = summarise(cells, names.get(i))
+        } as java.util.function.IntConsumer)
+        return stale.getAsBoolean() ? null : out
+    }
+
+    /** About four significant digits; whole numbers from 1000 up; blank for no value. */
+    static String fmt(double v) {
+        if (Double.isNaN(v) || Double.isInfinite(v)) return ''
+        if (v == 0d) return '0'
+        double a = Math.abs(v)
+        if (a >= 1000) return String.format(Locale.ROOT, '%.0f', v)
+        if (a < 0.0001) return String.format(Locale.ROOT, '%.3e', v)
+        return new BigDecimal(v).round(new java.math.MathContext(4)).toPlainString()
+    }
+}
+
+
+// ---------------------------------------------------------------------------
 // Gated cells on the image: outlines when zoomed in, dots when zoomed out.
 // Draws only; never changes classifications or the selection.
 // ---------------------------------------------------------------------------
@@ -720,7 +800,6 @@ class PhenotypeViewerPanel {
     private static final MODE_MARKERS = 'Markers'
     private static final MODE_UMAP = 'UMAP'
     private static final MAX_DRAWN = 200000
-    private static final SELECT_CONFIRM = 50000
 
     static void show(QuPathGUI gui, Closure present = null) {
         // ---------------------------------------------------------------------------
@@ -1612,6 +1691,152 @@ class PhenotypeViewerPanel {
                 drawOverlay()
             }
             redrawRef.run = redraw
+
+            // ---- group statistics ---------------------------------------------------
+            // Every measurement of the cells the class table lists, or of the classes
+            // ticked there. Computed off the UI thread; a newer request makes an older
+            // one give up, so only the last answer is shown.
+
+            def requestStatsRef = [run: {}]
+            def statsGeneration = new java.util.concurrent.atomic.AtomicLong()
+            def labelStatsTitle = new Label(tr('Group statistics — %s', ''))
+            labelStatsTitle.setStyle('-fx-font-weight: bold;')
+            def labelStatsBusy = new Label()
+            labelStatsBusy.setStyle('-fx-text-fill: #888;')
+            def fieldStatsFilter = new TextField()
+            fieldStatsFilter.setPromptText(tr('Filter'))
+            fieldStatsFilter.setPrefWidth(170)
+            def statsTable = new TableView<List>()
+            statsTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY)
+            statsTable.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE)
+            statsTable.setTooltip(new Tooltip(tr('n: cells with a value for this measurement. SD: sample standard deviation.')))
+            // Measurement names are shown as QuPath has them, in either language
+            def statsHeaders = [tr('Measurement'), 'n', tr('Mean'), tr('Median'), tr('SD')]
+            statsHeaders.eachWithIndex { String title, int idx ->
+                def col = new TableColumn<List, String>(title)
+                col.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[idx] as String) })
+                col.setSortable(false)
+                if (idx > 0) {
+                    col.setMaxWidth(120)
+                    col.setMinWidth(70)
+                    col.setStyle('-fx-alignment: CENTER-RIGHT;')
+                }
+                statsTable.getColumns().add(col)
+            }
+            def statsPlaceholder = new Label(tr('No cells'))
+            statsTable.setPlaceholder(statsPlaceholder)
+            state.statsRows = []
+            def applyStatsFilter = {
+                String q = (fieldStatsFilter.getText() ?: '').trim().toLowerCase()
+                def rows = state.statsRows as List<List>
+                // "No cells" is for an empty group, not for a filter that matches nothing
+                statsPlaceholder.setText(rows.isEmpty() ? tr('No cells') : '')
+                statsTable.setItems(FXCollections.observableArrayList(
+                        q ? rows.findAll { (it[0] as String).toLowerCase().contains(q) } : rows))
+            }
+            fieldStatsFilter.textProperty().addListener({ o, a, b -> applyStatsFilter() })
+            // Tab-separated with the header row, so it pastes straight into a spreadsheet
+            def copyStats = { List<List> rows ->
+                if (rows.isEmpty()) return
+                def content = new ClipboardContent()
+                content.putString(([statsHeaders] + rows).collect { (it as List).join('\t') }.join('\n'))
+                Clipboard.getSystemClipboard().setContent(content)
+            }
+            statsTable.setOnKeyPressed({ e ->
+                if (e.isShortcutDown() && e.getCode() == KeyCode.C) {
+                    copyStats(new ArrayList<List>(statsTable.getSelectionModel().getSelectedItems()))
+                    e.consume()
+                }
+            })
+            def itemCopyAll = new MenuItem(tr('Copy all'))
+            itemCopyAll.setOnAction({ e -> copyStats(new ArrayList<List>(statsTable.getItems())) })
+            statsTable.setContextMenu(new ContextMenu(itemCopyAll))
+
+            /** The caller's measurement of each marker first, then areas, then the rest by name. */
+            def statsOrder = { Collection<String> carried ->
+                def first = markers.values().collect { it.measurement as String }.findAll { carried.contains(it) }.unique()
+                def rest = new TreeSet<String>(carried)
+                rest.removeAll(first)
+                def areas = rest.findAll { it ==~ /(?i).*\barea\b.*/ }
+                        .sort { a, b -> (a.startsWith('Cell:') ? 0 : 1) <=> (b.startsWith('Cell:') ? 0 : 1) ?: a <=> b }
+                rest.removeAll(areas)
+                return first + areas + (rest as List)
+            }
+
+            def requestStats = {
+                long generation = statsGeneration.incrementAndGet()
+                def members = state.members as List<PathObject>
+                def only = state.classFilter as Set<String>
+                boolean byClass = only != null && !only.isEmpty()
+                String unclassified = tr('Unclassified')
+                List<PathObject> cells = byClass
+                        ? members.findAll { only.contains(it.getPathClass()?.toString() ?: unclassified) }
+                        : new ArrayList<PathObject>(members)
+
+                def g = state.active == null ? state.current : state.gates[state.active]
+                String groupName = g != null ? ((g as CellGate).name ?: tr(CURRENT_GATE))
+                        : (state.showIn == null ? tr(ALL_CELLS) : gatePath(state.showIn as String))
+                String name = groupName
+                if (byClass)
+                    name = (only.size() <= 3 ? only.join(' + ') : tr('%s classes', only.size())) +
+                            (state.wholeScope ? '' : ' · ' + groupName)
+                labelStatsTitle.setText(tr('Group statistics — %s', name))
+
+                // The group at a glance: its size, and its share of the scope and of
+                // what it sits in (the gate or population for ticked classes, the
+                // parent for a nested gate)
+                def pct = { int part, int whole -> whole == 0 ? '' : String.format(Locale.ROOT, '%.1f', 100d * part / whole) }
+                int scopeTotal = (state.scopeCells as List).size()
+                def head = [[tr('Cells'), String.valueOf(cells.size()), '', '', ''],
+                            [tr('%s of scope', '%'), pct(cells.size(), scopeTotal), '', '', '']]
+                Integer parentTotal = byClass ? (state.wholeScope ? null : members.size()) : (state.parentCount as Integer)
+                if (parentTotal != null)
+                    head.add([tr('%s of parent', '%'), pct(cells.size(), parentTotal), '', '', ''])
+
+                if (cells.isEmpty()) {
+                    state.statsRows = []
+                    applyStatsFilter()
+                    labelStatsBusy.setText('')
+                    return
+                }
+                state.statsRows = head
+                applyStatsFilter()
+                labelStatsBusy.setText(tr('Computing…'))
+                def work = {
+                    try {
+                        // The measurements these cells carry, from a spread of them
+                        def carried = new TreeSet<String>()
+                        int step = Math.max(1, (int) (cells.size() / 2000))
+                        for (int i = 0; i < cells.size(); i += step)
+                            carried.addAll(cells[i].getMeasurementList().getNames())
+                        List<String> names = statsOrder(carried)
+                        double[][] res = GroupStats.summariseAll(cells, names,
+                                { statsGeneration.get() != generation } as java.util.function.BooleanSupplier)
+                        if (res == null) return
+                        def rows = new ArrayList<List>(head)
+                        for (int i = 0; i < names.size(); i++) {
+                            double[] r = res[i]
+                            if (r == null) continue
+                            rows.add([names[i], String.valueOf((long) r[0]), GroupStats.fmt(r[1]), GroupStats.fmt(r[2]), GroupStats.fmt(r[3])])
+                        }
+                        Platform.runLater {
+                            if (statsGeneration.get() != generation) return
+                            state.statsRows = rows
+                            applyStatsFilter()
+                            labelStatsBusy.setText('')
+                        }
+                    } catch (Throwable problem) {
+                        Platform.runLater {
+                            if (statsGeneration.get() == generation)
+                                labelStatsBusy.setText(String.valueOf(problem.getMessage() ?: problem))
+                        }
+                    }
+                }
+                def thread = new Thread(work as Runnable, 'phenotype-viewer-stats')
+                thread.setDaemon(true)
+                thread.start()
+            }
+            requestStatsRef.run = requestStats
             def requestRedraw = {
                 if (state.redrawQueued) return
                 state.redrawQueued = true
@@ -1750,13 +1975,12 @@ class PhenotypeViewerPanel {
             def cbHighlight = new CheckBox(tr('Show on image'))
             cbHighlight.setSelected(true)
 
-            def btnSelect = new Button(tr('Select in QuPath'))
             def btnSave = new Button(tr('Save gate…'))
             def btnDelete = new Button(tr('Delete gate'))
             def btnAddClass = new Button(tr('Add to classes'))
             def btnRemoveClass = new Button(tr('Remove from classes'))
             def btnExport = new Button(tr('Export gated cells CSV…'))
-            [btnSelect, btnSave, btnDelete, btnAddClass, btnRemoveClass, btnExport].each { it.setMaxWidth(Double.MAX_VALUE) }
+            [btnSave, btnDelete, btnAddClass, btnRemoveClass, btnExport].each { it.setMaxWidth(Double.MAX_VALUE) }
             btnSave.setTooltip(new Tooltip(tr('Write "Gate: <name>" on every cell in scope (1 inside, 0 outside) and the count and %s on each annotation in scope.', '%')))
             btnAddClass.setTooltip(new Tooltip(tr('Add the gate name to the classification of the gated cells, so the other tools can pick them as a phenotype.')))
             btnRemoveClass.setTooltip(new Tooltip(tr('Remove the gate name from every cell\'s classification.')))
@@ -1792,7 +2016,6 @@ class PhenotypeViewerPanel {
                     list.add(c)
                 }
                 overlay.groups = cbHighlight.isSelected() ? byColour.collect { k, v -> [new java.awt.Color(k as int), v] } : []
-                btnSelect.setDisable(shown.isEmpty())
                 viewer.repaintEntireImage()
             }
             updateHighlightRef.run = updateHighlight
@@ -1808,6 +2031,7 @@ class PhenotypeViewerPanel {
                     cbHighlight.setSelected(true)
                 table.refresh()
                 updateHighlight()
+                requestStatsRef.run.call()
             }
             filterChangedRef.run = filterChanged
             cbAllClasses.selectedProperty().addListener({ o, a, b ->
@@ -1851,6 +2075,8 @@ class PhenotypeViewerPanel {
                             (onScreen ? '' : tr('\nDrawn on %s vs %s%s.', g.xMeas, g.yMeas, g.log ? tr(' (log)') : '')))
                 }
                 state.members = members
+                // A nested gate's parent, for its share in the group statistics
+                state.parentCount = g != null && m.parent != null ? (m.parentCount as Integer) : null
                 // Composition by classification
                 String unclassified = tr('Unclassified')
                 def inGate = new HashMap<String, Integer>()
@@ -1896,6 +2122,7 @@ class PhenotypeViewerPanel {
                 btnClear.setDisable(state.current == null)
                 updateHighlight()
                 drawOverlay()
+                requestStatsRef.run.call()
             }
             refreshActiveRef.run = refreshActive
 
@@ -2080,18 +2307,6 @@ class PhenotypeViewerPanel {
 
             // ---- gate actions -----------------------------------------------------
 
-            btnSelect.setOnAction({ e ->
-                // The cells outlined on the image: the gate, or the one class picked in the table
-                def members = state.shown as List<PathObject>
-                if (members.isEmpty()) return
-                if (members.size() > SELECT_CONFIRM &&
-                        !Dialogs.showConfirmDialog(tr(PANEL_TITLE), tr('Select %s cells in QuPath? This can take a moment.', members.size())))
-                    return
-                // Selecting cells leaves the scope alone: only annotations set it
-                hierarchy.getSelectionModel().setSelectedObjects(members, members[0])
-                labelStatus.setText(tr('Selected %s cells in QuPath.', members.size()))
-            })
-
             btnSave.setOnAction({ e ->
                 def g = activeGate()
                 if (g == null) return
@@ -2218,7 +2433,7 @@ class PhenotypeViewerPanel {
             def side = new VBox(8,
                     new Label(tr('Gate')), comboGate, toolBox, labelGate,
                     compositionBar, table, labelShown, tableHint,
-                    btnSelect, btnSave, btnDelete,
+                    btnSave, btnDelete,
                     new Separator(), btnAddClass, btnRemoveClass,
                     new Separator(), btnExport)
             side.setPrefWidth(390)
@@ -2229,8 +2444,21 @@ class PhenotypeViewerPanel {
             hint.setStyle('-fx-text-fill: #888;')
             def plotBox = new VBox(4, plotPane, hint)
             VBox.setVgrow(plotPane, Priority.ALWAYS)
-            HBox.setHgrow(plotBox, Priority.ALWAYS)
-            def centre = new HBox(12, plotBox, side)
+            def statsSpacer = new Pane()
+            HBox.setHgrow(statsSpacer, Priority.ALWAYS)
+            def statsBar = new HBox(10, labelStatsTitle, labelStatsBusy, statsSpacer, fieldStatsFilter)
+            statsBar.setAlignment(Pos.CENTER_LEFT)
+            statsBar.setPadding(new Insets(4, 0, 0, 0))
+            def statsBox = new VBox(4, statsBar, statsTable)
+            VBox.setVgrow(statsTable, Priority.ALWAYS)
+            statsBox.setMinHeight(80)
+            // Plot above, statistics below, with a divider to drag
+            def leftSplit = new SplitPane(plotBox, statsBox)
+            leftSplit.setOrientation(Orientation.VERTICAL)
+            leftSplit.setDividerPositions(0.7d)
+            leftSplit.setStyle('-fx-background-color: transparent; -fx-padding: 0; -fx-box-border: transparent;')
+            HBox.setHgrow(leftSplit, Priority.ALWAYS)
+            def centre = new HBox(12, leftSplit, side)
             VBox.setVgrow(centre, Priority.ALWAYS)
 
             def root = new VBox(8, scopeBar, axisBar, umapHint, new Separator(), centre, labelStatus)
@@ -2241,6 +2469,8 @@ class PhenotypeViewerPanel {
             stage.initOwner(qupath.getStage())
             stage.setScene(new Scene(root, 1160, 820))
             stage.setOnHidden({ e ->
+                // Any statistics still being computed are no longer wanted
+                statsGeneration.incrementAndGet()
                 hierarchy.getSelectionModel().removePathObjectSelectionListener(selectionListener)
                 for (def v : qupath.getViewerManager().getAllViewers()) {
                     v.getCustomOverlayLayers().remove(overlay)
