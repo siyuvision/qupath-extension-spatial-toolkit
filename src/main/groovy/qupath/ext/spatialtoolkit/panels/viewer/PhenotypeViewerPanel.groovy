@@ -16,9 +16,14 @@ package qupath.ext.spatialtoolkit.panels.viewer
  *
  * A gate is only a picture until it is saved. "Save gate" writes it into the
  * data QuPath itself counts and exports:
- *   - every cell in scope gets "Gate: <name>" = 1 inside, 0 outside
+ *   - every cell of the image gets "Gate: <name>" = 1 inside, 0 outside
  *   - every annotation in scope gets "Gate <name>: cells" and "... % of cells"
  * Classifications are untouched unless "Add to classes" is pressed.
+ *
+ * Those values are a snapshot. Re-segmenting, or changing a threshold the gate
+ * depends on, leaves them behind; the panel then says which gates no longer
+ * match and "Update gate measurements" rewrites them, after checking that the
+ * result would still mean what the gate meant. Nothing is rewritten unasked.
  *
  * Thresholds and compartments come from the Phenotype Caller's settings on the
  * same image, so the quadrant lines are the gates that made the phenotypes.
@@ -35,11 +40,14 @@ import javafx.geometry.Pos
 import javafx.scene.Scene
 import javafx.scene.canvas.Canvas
 import javafx.scene.control.Button
+import javafx.scene.control.ButtonBar
+import javafx.scene.control.ButtonType
 import javafx.scene.control.CheckBox
 import javafx.scene.control.ColorPicker
 import javafx.scene.control.ComboBox
 import javafx.scene.control.ContentDisplay
 import javafx.scene.control.ContextMenu
+import javafx.scene.control.Dialog
 import javafx.scene.control.Label
 import javafx.scene.control.MenuItem
 import javafx.scene.control.SelectionMode
@@ -218,7 +226,7 @@ class Zh {
         'Add to classes': '加入分类',
         'Remove from classes': '从分类中移除',
         'Export gated cells CSV…': '导出门内细胞 CSV…',
-        'Write "Gate: <name>" on every cell in scope (1 inside, 0 outside) and the count and %s on each annotation in scope.': '在范围内每个细胞上写入 "Gate: <name>"（门内为 1，门外为 0），并在范围内每个标注上写入计数和 %s。',
+        'Write "Gate: <name>" on every cell of the image (1 inside, 0 outside) and the count and %s on each annotation in scope.': '在全图每个细胞上写入 "Gate: <name>"（门内为 1，门外为 0），并在范围内每个标注上写入计数和 %s。',
         'Add the gate name to the classification of the gated cells, so the other tools can pick them as a phenotype.': '把门名称加入门内细胞的分类，其他工具即可把它们当作一种表型选用。',
         'Remove the gate name from every cell\'s classification.': '从所有细胞的分类中移除该门名称。',
         'Current drawing': '当前绘制',
@@ -240,6 +248,33 @@ class Zh {
         'Gate': '门',
         'Composition': '分类组成',
         'Group statistics — %s': '群体统计 — %s',
+        'Update': '更新',
+        'Cancel': '取消',
+        'current drawing': '当前绘制',
+        'Gate \'%s\' is inside %s, but %s has no threshold now. Set it in the Phenotype caller, or delete and redraw the gate.':
+                '门“%s”画在 %s 里，但 %s 现在没有阈值。请在表型判定中设好阈值，或删除这个门后重画。',
+        'Parent gate \'%s\' no longer exists. Delete and redraw \'%s\'.': '上级门“%s”已经不存在。请删除“%s”后重画。',
+        'Measurement \'%s\' is missing on %s cells (was the compartment changed?). Switch it back in the Phenotype caller, or redraw the gate on the new measurement.':
+                '测量值“%s”在 %s 个细胞上缺失（是不是改过区室？）。请在表型判定中改回去，或在新的测量值上重画这个门。',
+        'Gate \'%s\' was drawn on \'%s\', but %s is now measured as \'%s\' (the compartment was changed). Switch it back in the Phenotype caller, or redraw the gate on the new measurement.':
+                '门“%s”画在“%s”上，但 %s 现在用的测量值是“%s”（区室改过了）。请在表型判定中改回去，或在新的测量值上重画这个门。',
+        'A class or marker called \'%s\' now exists. Delete the gate and save it under another name.':
+                '现在已有名为“%s”的分类或 marker。请删除这个门，换一个名称重新保存。',
+        '%s saved gates no longer match the data: %s. Select one and press Update.': '有 %s 个已保存的门和当前数据对不上：%s。选中其中一个，点“更新门测量值”。',
+        '1 saved gate no longer matches the data: %s. Select it and press Update.': '有 1 个已保存的门和当前数据对不上：%s。选中它，点“更新门测量值”。',
+        'Not written for the current cells.': '当前这批细胞上还没有写入这个门的测量值。',
+        'Out of date: stored %s cells, now %s.': '已过期：存的是 %s 个细胞，现在是 %s 个。',
+        'Out of date: %s cells have a different value now.': '已过期：有 %s 个细胞的值和现在算出来的不一样。',
+        'Out of date: the classes of %s cells do not match the gate.': '已过期：有 %s 个细胞的分类和门对不上。',
+        '%s: %s → %s cells (%s).': '%s：%s → %s 个细胞（%s）。',
+        'Check on the scatter plot that the gate still covers the population.': '请在散点图上确认这个门还圈得住原来那群细胞。',
+        '%s cells have no value for \'%s\' and will get no gate value.': '有 %s 个细胞没有“%s”的数值，不会写入门测量值。',
+        'Nested gates will be updated too: %s.': '下级门会一起更新：%s。',
+        'Nested gate \'%s\' will not be updated: %s': '下级门“%s”不会更新：%s',
+        'Classes will follow: %s cells gain \'%s\', %s lose it.': '分类会跟着改：%s 个细胞加上“%s”，%s 个细胞去掉它。',
+        'Add \'%s\' back to the classes of the %s gated cells': '把“%s”加回这 %s 个门内细胞的分类',
+        'Updated %s (%s cells). Press Ctrl+S to keep it.': '已更新 %s（%s 个细胞）。按 Ctrl+S 保存。',
+        'Updated %s (%s cells) and %s nested gate(s). Press Ctrl+S to keep it.': '已更新 %s（%s 个细胞）和 %s 个下级门。按 Ctrl+S 保存。',
         'Measurement': '测量值',
         'Mean': '均值',
         'Median': '中位数',
@@ -359,8 +394,9 @@ class ImageSettings {
 //
 // Stored with the axes it was drawn on, so its cells are the same whichever
 // axes are on screen later. Saved on the image as plain text, one record per
-// gate: x measurement, y measurement, log flag, "x,y;x,y;..." points, and the
-// parent gate's name (empty for a gate drawn on all cells in scope).
+// gate: x measurement, y measurement, log flag, "x,y;x,y;..." points, the
+// parent gate's name (empty for a gate drawn on all cells in scope), and
+// whether its name was added to the cells' classes.
 //
 // A gate with a parent is nested, as in flow cytometry: its cells are the
 // parent's cells that also fall inside its own polygon.
@@ -376,6 +412,10 @@ class CellGate {
     boolean log
     List<double[]> points = []
     String parent
+    /** "Add to classes" was pressed for this gate: its name is one of the cells' class components. */
+    boolean inClasses
+    /** Read from a record older than that flag; the classes on the cells have to say. */
+    boolean inClassesUnknown
     private Path2D.Double cached
 
     Path2D.Double path() {
@@ -397,12 +437,13 @@ class CellGate {
     }
 
     CellGate named(String n) {
-        return new CellGate(name: n, xMeas: xMeas, yMeas: yMeas, log: log, points: points, parent: parent)
+        return new CellGate(name: n, xMeas: xMeas, yMeas: yMeas, log: log, points: points, parent: parent,
+                inClasses: inClasses, inClassesUnknown: inClassesUnknown)
     }
 
     String encode() {
         def pts = points.collect { double[] p -> "${p[0]},${p[1]}" }.join(';')
-        return [xMeas, yMeas, String.valueOf(log), pts, parent ?: ''].join(SEP)
+        return [xMeas, yMeas, String.valueOf(log), pts, parent ?: '', String.valueOf(inClasses)].join(SEP)
     }
 
     static CellGate decode(String name, String text) {
@@ -416,10 +457,13 @@ class CellGate {
                 pts.add([Double.parseDouble(xy[0]), Double.parseDouble(xy[1])] as double[])
             }
             if (pts.size() < 3) return null
-            // Gates saved before nesting existed have four fields
+            // Gates saved before nesting existed have four fields, and before
+            // the classes flag five
             return new CellGate(name: name, xMeas: f[0], yMeas: f[1],
                     log: Boolean.parseBoolean(f[2]), points: pts,
-                    parent: f.length > 4 && f[4] ? f[4] : null)
+                    parent: f.length > 4 && f[4] ? f[4] : null,
+                    inClasses: f.length > 5 && Boolean.parseBoolean(f[5]),
+                    inClassesUnknown: f.length <= 5)
         } catch (Exception ignored) {
             return null
         }
@@ -869,7 +913,9 @@ class PhenotypeViewerPanel {
             if (t && inherited && Meas.compartmentOf(meas) == inherited) {
                 try { thr = Double.parseDouble(t) } catch (NumberFormatException ignored) { }
             }
-            markers.put(m, [channel: ch, measurement: meas, threshold: thr])
+            // Unticked in the caller: it takes no part in the classes, so it defines no population
+            String used = phenoSettings["row.${m}.use".toString()]
+            markers.put(m, [channel: ch, measurement: meas, threshold: thr, use: used == null || Boolean.parseBoolean(used)])
         }
         boolean hasUmap = allMeasurements.contains(UMAP_X) && allMeasurements.contains(UMAP_Y)
         if (markers.isEmpty() && !hasUmap) {
@@ -951,26 +997,44 @@ class PhenotypeViewerPanel {
 
         // ---------------------------------------------------------------------------
         // Axis data and gate membership
+        //
+        // Which cells a gate holds does not depend on the scope: a cell is inside when
+        // its own two values fall in the gate's shape and it belongs to the gate's
+        // parent. The scope only decides which cells are looked at. So everything here
+        // works on a "context": a list of cells with a cache of its own. The plot and
+        // the tables use the scope; gate measurements are written, and checked, on the
+        // whole image.
         // ---------------------------------------------------------------------------
 
-        /** Values of two measurements for the scope cells; cells missing either are left out. */
-        def axisData = { String xMeas, String yMeas, boolean log ->
+        def scopeContext = { [cells: state.scopeCells, cache: state.axisCache, gates: state.gates] }
+        /** Every cell of the image, with a fresh cache: never mixed with the scope's. */
+        def wholeContext = { [cells: detections, cache: new HashMap(), gates: state.gates] }
+
+        /**
+         * Values of two measurements for the context's cells. Cells missing either are
+         * left out; missingX and missingY say how many lack each one.
+         */
+        def axisDataIn = { Map ctx, String xMeas, String yMeas, boolean log ->
             def key = xMeas + '\u001F' + yMeas + '\u001F' + log
-            def hit = state.axisCache[key]
+            def hit = ctx.cache[key]
             if (hit != null) return hit
-            def cells = state.scopeCells as List<PathObject>
+            def cells = ctx.cells as List<PathObject>
             int size = cells.size()
             double[] rx = new double[size]
             double[] ry = new double[size]
             double[] tx = new double[size]
             double[] ty = new double[size]
             def objs = new ArrayList<PathObject>(size)
-            int n = 0
+            int n = 0, missingX = 0, missingY = 0
             for (PathObject c : cells) {
                 def ml = c.getMeasurementList()
                 double a = ml.getOrDefault(xMeas, Double.NaN)
                 double b = ml.getOrDefault(yMeas, Double.NaN)
-                if (Double.isNaN(a) || Double.isNaN(b) || Double.isInfinite(a) || Double.isInfinite(b))
+                boolean noA = Double.isNaN(a) || Double.isInfinite(a)
+                boolean noB = Double.isNaN(b) || Double.isInfinite(b)
+                if (noA) missingX++
+                if (noB) missingY++
+                if (noA || noB)
                     continue
                 objs.add(c)
                 rx[n] = a
@@ -979,12 +1043,13 @@ class PhenotypeViewerPanel {
                 ty[n] = AxisMath.fwd(b, log)
                 n++
             }
-            def res = [objs: objs, n: n, excluded: size - n,
+            def res = [objs: objs, n: n, excluded: size - n, missingX: missingX, missingY: missingY,
                        rx: Arrays.copyOf(rx, n), ry: Arrays.copyOf(ry, n),
                        tx: Arrays.copyOf(tx, n), ty: Arrays.copyOf(ty, n)]
-            state.axisCache[key] = res
+            ctx.cache[key] = res
             return res
         }
+        def axisData = { String xMeas, String yMeas, boolean log -> axisDataIn(scopeContext(), xMeas, yMeas, log) }
 
         // ---------------------------------------------------------------------------
         // Marker populations: the cells above (or not above) one marker's Phenotype
@@ -994,77 +1059,104 @@ class PhenotypeViewerPanel {
         // ---------------------------------------------------------------------------
 
         def popKey = { String marker, boolean positive -> 'M:' + (positive ? '+' : '-') + ':' + marker }
+        def isPopKey = { String key -> key != null && key.length() >= 5 && key.startsWith('M:') && key.substring(3, 4) == ':' }
 
         /** [marker, positive, measurement, threshold] for a usable population key, else null. */
         def markerPop = { String key ->
-            if (key == null || key.length() < 5 || !key.startsWith('M:') || key.substring(3, 4) != ':')
+            if (!isPopKey(key))
                 return null
             String m = key.substring(4)
             def info = markers[m]
-            if (info == null || Double.isNaN(info.threshold as double))
+            if (info == null || !info.use || Double.isNaN(info.threshold as double))
                 return null
             return [marker: m, positive: key.substring(2, 3) == '+', measurement: info.measurement, threshold: info.threshold]
         }
 
+        /** "CD8+" or "CD8-", whether or not the population can be used now. */
         def popLabel = { String key ->
-            def mp = markerPop(key)
-            return mp == null ? key : (mp.marker as String) + (mp.positive ? '+' : '-')
+            return isPopKey(key) ? key.substring(4) + (key.substring(2, 3) == '+' ? '+' : '-') : key
         }
 
         /**
-         * Cells of the scope in a marker population, by the caller's own rule
+         * Cells of the context in a marker population, by the caller's own rule
          * "value > threshold". A cell without a value is in neither population.
          */
-        def markerCells = { String key ->
+        def markerCellsIn = { Map ctx, String key ->
             def mp = markerPop(key)
             if (mp == null) return null
             def cacheKey = 'pop\u001F' + key
-            def hit = state.axisCache[cacheKey]
+            def hit = ctx.cache[cacheKey]
             if (hit != null) return hit
             String meas = mp.measurement
             double thr = mp.threshold as double
             boolean positive = mp.positive
             def out = new LinkedHashSet<PathObject>()
-            for (PathObject c : state.scopeCells as List<PathObject>) {
+            for (PathObject c : ctx.cells as List<PathObject>) {
                 double v = c.getMeasurementList().getOrDefault(meas, Double.NaN)
                 if (Double.isNaN(v)) continue
                 if ((v > thr) == positive) out.add(c)
             }
-            state.axisCache[cacheKey] = out
+            ctx.cache[cacheKey] = out
             return out
         }
+        def markerCells = { String key -> markerCellsIn(scopeContext(), key) }
 
-        /** The gates from the top level down to g. Stops at a missing parent or a loop. */
-        def gateChain = { CellGate g ->
+        /**
+         * The gates from the top level down to g, the marker population the top one
+         * sits in (top), and what is in the way (missing): a gate that was saved inside
+         * a population or gate that cannot be found now. Only a gate saved with no
+         * parent is a gate on all cells; a parent that has gone is never read as none.
+         */
+        def resolveChain = { CellGate g, Map gates = null ->
+            def all = gates ?: (state.gates as Map)
             def chain = []
             def seen = new HashSet<String>()
             if (g.name) seen.add(g.name)
             def cur = g
-            while (cur != null) {
+            String top = null
+            def missing = null
+            while (true) {
                 chain.add(0, cur)
-                if (!cur.parent || !seen.add(cur.parent))
+                String p = cur.parent
+                if (!p) break
+                if (isPopKey(p)) {
+                    if (markerPop(p) == null) missing = [of: cur, parent: p, marker: true]
+                    else top = p
                     break
-                cur = state.gates[cur.parent]
+                }
+                def up = all[p] as CellGate
+                if (up == null || !seen.add(p)) {
+                    missing = [of: cur, parent: p, marker: false]
+                    break
+                }
+                cur = up
             }
-            return chain
+            return [chain: chain, top: top, missing: missing]
         }
+        def gateChain = { CellGate g -> resolveChain(g).chain }
 
         /**
-         * Cells of the scope inside a gate, each level judged on the axes it was drawn
-         * on. A nested gate keeps only the cells that are also inside every gate above
-         * it, and the top gate may itself sit in a marker population. universe: the
-         * cells the gate was judged against (the parent's cells, or the whole scope),
-         * with values on its axes. parentCount: the parent's cells.
+         * Cells of the context inside a gate, each level judged on the axes it was
+         * drawn on. A nested gate keeps only the cells that are also inside every gate
+         * above it, and the top gate may itself sit in a marker population. universe:
+         * the cells the gate was judged against (the parent's cells, or every cell),
+         * with values on its axes. parentCount: the parent's cells. A gate whose parent
+         * cannot be found holds no cells, and says so in missing.
          */
-        def membersOf = { CellGate g ->
+        def membersIn = { Map ctx, CellGate g ->
             if (g == null)
-                return [members: [], universe: 0, mask: null, data: null, parent: null, parentCount: 0]
-            def chain = gateChain(g)
-            String topParent = (chain[0] as CellGate).parent
-            Set<PathObject> allowed = markerCells(topParent) as Set<PathObject>
+                return [members: [], universe: 0, mask: null, data: null, parent: null, parentCount: 0, missing: null]
+            def rc = resolveChain(g, ctx.gates as Map)
+            def d = axisDataIn(ctx, g.xMeas, g.yMeas, g.log)
+            if (rc.missing != null)
+                return [members: [], universe: 0, mask: new boolean[d.n as int], data: d, parent: null,
+                        parentCount: 0, parentCells: null, missing: rc.missing]
+            def chain = rc.chain
+            String topParent = rc.top
+            Set<PathObject> allowed = markerCellsIn(ctx, topParent) as Set<PathObject>
             for (int k = 0; k < chain.size() - 1; k++) {
                 CellGate level = chain[k]
-                def ld = axisData(level.xMeas, level.yMeas, level.log)
+                def ld = axisDataIn(ctx, level.xMeas, level.yMeas, level.log)
                 boolean[] lm = ScatterMath.inside(ld.tx as double[], ld.ty as double[], ld.n as int, level.path())
                 def next = new HashSet<PathObject>()
                 for (int i = 0; i < lm.length; i++) {
@@ -1074,7 +1166,6 @@ class PhenotypeViewerPanel {
                 }
                 allowed = next
             }
-            def d = axisData(g.xMeas, g.yMeas, g.log)
             boolean[] mask = ScatterMath.inside(d.tx as double[], d.ty as double[], d.n as int, g.path())
             def out = new ArrayList<PathObject>()
             int universe = 0
@@ -1089,12 +1180,29 @@ class PhenotypeViewerPanel {
             }
             return [members: out, universe: universe, mask: mask, data: d,
                     parent: chain.size() > 1 ? chain[chain.size() - 2].name : (allowed != null ? topParent : null),
-                    parentCount: allowed == null ? 0 : allowed.size(), parentCells: allowed]
+                    parentCount: allowed == null ? 0 : allowed.size(), parentCells: allowed, missing: null]
         }
+        def membersOf = { CellGate g -> membersIn(scopeContext(), g) }
 
         /** Saved gates whose parent is the named gate. */
         def childrenOf = { String name ->
             state.gates.values().findAll { it.parent == name }*.name
+        }
+
+        /** Every saved gate below the named one, parents before their children. */
+        def descendantsOf = { String name ->
+            def out = new ArrayList<CellGate>()
+            def pending = new ArrayList<String>([name])
+            def seen = new HashSet<String>([name])
+            while (!pending.isEmpty()) {
+                String at = pending.remove(0)
+                for (String child : childrenOf(at)) {
+                    if (!seen.add(child)) continue
+                    out.add(state.gates[child] as CellGate)
+                    pending.add(child)
+                }
+            }
+            return out
         }
 
         /** The cells of a population (marker population or saved gate), or null for every cell in scope. */
@@ -1120,6 +1228,17 @@ class PhenotypeViewerPanel {
                     names.addAll(PathClassTools.splitNames(pc))
             }
             return names
+        }
+
+        // Gates saved before the classes flag existed: the cells say whether the name
+        // was added to their classes. Nothing is written back for this.
+        state.gates.values().findAll { it.inClassesUnknown }.with { List<CellGate> unknown ->
+            if (unknown.isEmpty()) return
+            def carried = classComponents()
+            unknown.each { CellGate g ->
+                g.inClasses = carried.any { it == g.name }
+                g.inClassesUnknown = false
+            }
         }
 
         /** Problem with a new gate name, or null. A gate name becomes a class component, so it must not clash. */
@@ -1161,24 +1280,158 @@ class PhenotypeViewerPanel {
             ImageSettings.save(imageData, GATES_KEY, out)
         }
 
-        /** Write a saved gate into cell and annotation measurements. */
-        def writeGateMeasurements = { CellGate g ->
-            def m = membersOf(g)
-            def inside = new HashSet<PathObject>(m.members)
+        def num = { Number n -> String.format(Locale.ROOT, '%,d', n as long) }
+
+        /** For each cell, whether its class carries the name as one of its components. */
+        def classCarrier = { String name ->
+            def known = new HashMap<PathClass, Boolean>()
+            return { PathObject det ->
+                def pc = det.getPathClass()
+                if (pc == null) return false
+                Boolean hit = known.get(pc)
+                if (hit == null) {
+                    hit = PathClassTools.splitNames(pc).contains(name)
+                    known.put(pc, hit)
+                }
+                return hit.booleanValue()
+            }
+        }
+
+        /**
+         * Why a saved gate cannot be written now: reasons for which the values would
+         * be wrong rather than merely different. Empty when it can.
+         */
+        def gateBlocks = { Map ctx, CellGate g ->
+            def out = []
+            def rc = resolveChain(g, ctx.gates as Map)
+            if (rc.missing != null) {
+                CellGate of = rc.missing.of as CellGate
+                String ofName = of.name ?: tr('current drawing')
+                String p = rc.missing.parent
+                out.add(rc.missing.marker
+                        ? tr('Gate \'%s\' is inside %s, but %s has no threshold now. Set it in the Phenotype caller, or delete and redraw the gate.',
+                        ofName, popLabel(p), p.substring(4))
+                        : tr('Parent gate \'%s\' no longer exists. Delete and redraw \'%s\'.', p, ofName))
+            }
+            // The axes of the gate and of every gate above it
+            int total = (ctx.cells as List).size()
+            def current = markers.values().collect { it.measurement as String } as Set
+            def seenMeas = new HashSet<String>()
+            for (CellGate level : rc.chain as List<CellGate>) {
+                def d = axisDataIn(ctx, level.xMeas, level.yMeas, level.log)
+                [[level.xMeas, d.missingX], [level.yMeas, d.missingY]].each { pair ->
+                    String meas = pair[0]
+                    int missing = pair[1] as int
+                    if (!seenMeas.add(meas)) return
+                    // The caller now reads this marker from another compartment: the
+                    // gate is on a measurement nothing else uses any more
+                    def moved = markers.find { k, v -> v.measurement != meas && Meas.namesChannel(meas, v.channel as String) }
+                    if (moved != null && !current.contains(meas)) {
+                        out.add(tr('Gate \'%s\' was drawn on \'%s\', but %s is now measured as \'%s\' (the compartment was changed). Switch it back in the Phenotype caller, or redraw the gate on the new measurement.',
+                                level.name ?: tr('current drawing'), meas, moved.key, moved.value.measurement))
+                        return
+                    }
+                    // Gone from every cell, or from many of them. A measurement the
+                    // caller uses now, or UMAP, can be absent on some cells for good
+                    // reason (no nucleus, not clustered): that is reported, not refused.
+                    boolean expected = current.contains(meas) || meas == UMAP_X || meas == UMAP_Y
+                    if (total > 0 && (missing == total || (!expected && missing > 0.05d * total)))
+                        out.add(tr('Measurement \'%s\' is missing on %s cells (was the compartment changed?). Switch it back in the Phenotype caller, or redraw the gate on the new measurement.',
+                                meas, num(missing)))
+                }
+            }
+            // The name must still be free; the gate's own class name does not count
+            String name = g.name
+            if (name) {
+                boolean taken = markers.keySet().any { it.equalsIgnoreCase(name) || name.equalsIgnoreCase(it + '+') || name.equalsIgnoreCase(it + '-') } ||
+                        channels.any { it?.equalsIgnoreCase(name) }
+                if (!taken && !g.inClasses) {
+                    def carries = classCarrier(name)
+                    taken = (ctx.cells as List<PathObject>).any { carries(it) }
+                }
+                if (taken)
+                    out.add(tr('A class or marker called \'%s\' now exists. Delete the gate and save it under another name.', name))
+            }
+            return out
+        }
+
+        /**
+         * A saved gate against what the cells carry: the cells it holds now, the values
+         * stored for it, and how the two differ. Reads only. stale: the stored values,
+         * or the classes for a gate added to them, are not what would be written now.
+         */
+        def gateStatusIn = { Map ctx, CellGate g ->
+            String cellName = GATE_PREFIX + g.name
+            def blocks = gateBlocks(ctx, g)
+            def cells = ctx.cells as List<PathObject>
+            if (!blocks.isEmpty()) {
+                int stored = 0, any = 0
+                for (PathObject det : cells) {
+                    double v = det.getMeasurementList().getOrDefault(cellName, Double.NaN)
+                    if (Double.isNaN(v)) continue
+                    any++
+                    if (v == 1d) stored++
+                }
+                return [name: g.name, blocks: blocks, stored: stored, any: any, now: 0, differ: 0, gain: 0, lose: 0, named: 0,
+                        missing: [], stale: true]
+            }
+            def m = membersIn(ctx, g)
+            def inside = new HashSet<PathObject>(m.members as List<PathObject>)
+            def valued = new HashSet<PathObject>(m.data.objs as List<PathObject>)
+            def carries = classCarrier(g.name)
+            int stored = 0, any = 0, differ = 0, gain = 0, lose = 0, named = 0
+            for (PathObject det : cells) {
+                double v = det.getMeasurementList().getOrDefault(cellName, Double.NaN)
+                boolean has = !Double.isNaN(v)
+                if (has) {
+                    any++
+                    if (v == 1d) stored++
+                }
+                boolean member = inside.contains(det)
+                // A cell with both axis values should read 1 or 0; one without, nothing
+                if (valued.contains(det) ? (!has || v != (member ? 1d : 0d)) : has)
+                    differ++
+                if (g.inClasses) {
+                    boolean c = carries(det)
+                    if (c) named++
+                    if (member && !c) gain++
+                    if (!member && c) lose++
+                }
+            }
+            def missing = []
+            if ((m.data.missingX as int) > 0) missing.add([g.xMeas, m.data.missingX])
+            if ((m.data.missingY as int) > 0 && g.yMeas != g.xMeas) missing.add([g.yMeas, m.data.missingY])
+            return [name: g.name, blocks: [], stored: stored, any: any, now: inside.size(), differ: differ,
+                    gain: gain, lose: lose, named: named, missing: missing,
+                    stale: differ > 0 || gain > 0 || lose > 0]
+        }
+
+        /**
+         * Write a saved gate into cell and annotation measurements. Cells: every cell
+         * of the image, whatever the scope (ctx is the whole image); a cell without a
+         * value on the gate's axes gets none. Annotations: the ones in scope; what was
+         * written on the others stays.
+         */
+        def writeGateMeasurements = { Map ctx, CellGate g ->
+            def m = membersIn(ctx, g)
+            def inside = new HashSet<PathObject>(m.members as List<PathObject>)
+            def universe = new HashSet<PathObject>(m.data.objs as List<PathObject>)
             def cellName = GATE_PREFIX + g.name
-            for (PathObject det : detections)
-                det.getMeasurementList().removeMeasurements(cellName)
-            for (PathObject c : m.data.objs)
-                c.getMeasurementList().put(cellName, inside.contains(c) ? 1d : 0d)
+            int noValue = 0
+            for (PathObject det : detections) {
+                def ml = det.getMeasurementList()
+                if (universe.contains(det)) {
+                    ml.put(cellName, inside.contains(det) ? 1d : 0d)
+                } else {
+                    ml.removeMeasurements(cellName)
+                    noValue++
+                }
+            }
             hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, detections)
 
             def annCount = "Gate ${g.name}: cells".toString()
             def annPct = "Gate ${g.name}: % of cells".toString()
             def annParentPct = "Gate ${g.name}: % of parent".toString()
-            def allAnns = new ArrayList<PathObject>(hierarchy.getAnnotationObjects())
-            for (PathObject ann : allAnns)
-                ann.getMeasurementList().removeMeasurements(annCount, annPct, annParentPct)
-            def universe = new HashSet<PathObject>(m.data.objs)
             def parentSet = m.parentCells as Set<PathObject>
             def anns = state.scopeAnns as List<PathObject>
             for (PathObject ann : anns) {
@@ -1191,11 +1444,29 @@ class PhenotypeViewerPanel {
                 if (parentSet != null) {
                     int p = annCells.count { parentSet.contains(it) } as int
                     ann.getMeasurementList().put(annParentPct, p == 0 ? Double.NaN : 100d * k / p)
+                } else {
+                    ann.getMeasurementList().removeMeasurements(annParentPct)
                 }
             }
-            if (!allAnns.isEmpty())
-                hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, allAnns)
-            return [inGate: inside.size(), universe: m.universe, anns: anns.size()]
+            if (!anns.isEmpty())
+                hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, new ArrayList<PathObject>(anns))
+            return [inGate: inside.size(), universe: m.universe, anns: anns.size(), noValue: noValue, inside: inside]
+        }
+
+        /** Make the cells whose class carries the gate's name exactly the given cells. Returns the cells changed. */
+        def syncGateClasses = { String name, Set<PathObject> inside ->
+            def changed = []
+            for (PathObject det : detections) {
+                def pc = det.getPathClass()
+                def parts = pc == null ? [] : PathClassTools.splitNames(pc)
+                boolean carries = parts.contains(name)
+                boolean member = inside.contains(det)
+                if (carries == member) continue
+                def next = member ? (parts + [name]) : parts.findAll { it != name }
+                det.setPathClass(next.isEmpty() ? null : PathClass.fromCollection(next))
+                changed.add(det)
+            }
+            return changed
         }
 
         def removeGateMeasurements = { String name ->
@@ -1221,6 +1492,12 @@ class PhenotypeViewerPanel {
             def labelStatus = new Label()
             labelStatus.setWrapText(true)
             labelStatus.setStyle('-fx-text-fill: #444;')
+            // Saved gates that no longer match the data; hidden when all of them do
+            def labelStale = new Label()
+            labelStale.setWrapText(true)
+            labelStale.setStyle('-fx-text-fill: #b35900;')
+            labelStale.setVisible(false)
+            labelStale.setManaged(false)
 
             // Calls into closures declared further down
             def redrawRef = [run: {}]
@@ -1349,7 +1626,7 @@ class PhenotypeViewerPanel {
                 // One entry per marker with a threshold; it reads CD8- instead of CD8+
                 // while the negative side is the one on screen
                 def cur = markerPop(state.showIn)
-                def pops = markers.findAll { k, v -> !Double.isNaN(v.threshold as double) }.keySet().collect { String m ->
+                def pops = markers.keySet().findAll { markerPop(popKey(it as String, true)) != null }.collect { String m ->
                     popKey(m, !(cur != null && cur.marker == m && !cur.positive))
                 }
                 def items = [ALL_CELLS] + pops + (state.gates.keySet() as List)
@@ -1868,6 +2145,82 @@ class PhenotypeViewerPanel {
             labelGate.setWrapText(true)
             labelGate.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE)
 
+            // ---- saved gates against the data ---------------------------------------
+            // What a gate wrote on the cells is a snapshot. Each saved gate is worked
+            // out again on the whole image, off the UI thread, and compared with what
+            // the cells carry. Nothing is written: a gate that no longer matches is
+            // named below the plot, and explained under its label when selected.
+
+            def labelGateNote = new Label()
+            labelGateNote.setWrapText(true)
+            labelGateNote.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE)
+            labelGateNote.setStyle('-fx-text-fill: #b35900;')
+            labelGateNote.setVisible(false)
+            labelGateNote.setManaged(false)
+            state.gateStatus = new LinkedHashMap<String, Map>()
+            def checkGeneration = new java.util.concurrent.atomic.AtomicLong()
+
+            def showGateNotes = {
+                def all = state.gateStatus as Map<String, Map>
+                def staleNames = (state.gates.keySet() as List<String>).findAll { all[it] != null && all[it].stale }
+                String text = ''
+                if (staleNames.size() == 1)
+                    text = tr('1 saved gate no longer matches the data: %s. Select it and press Update.', staleNames[0])
+                else if (staleNames.size() > 1)
+                    text = tr('%s saved gates no longer match the data: %s. Select one and press Update.', staleNames.size(), staleNames.join(', '))
+                labelStale.setText(text)
+                labelStale.setVisible(!text.isEmpty())
+                labelStale.setManaged(!text.isEmpty())
+
+                def st = state.active == null ? null : all[state.active as String]
+                String note = ''
+                if (st != null && st.stale) {
+                    if (!(st.blocks as List).isEmpty())
+                        note = (st.blocks as List)[0] as String
+                    else if ((st.any as int) == 0)
+                        note = tr('Not written for the current cells.')
+                    else if (st.stored != st.now)
+                        note = tr('Out of date: stored %s cells, now %s.', num(st.stored as int), num(st.now as int))
+                    else if ((st.differ as int) > 0)
+                        note = tr('Out of date: %s cells have a different value now.', num(st.differ as int))
+                    else
+                        note = tr('Out of date: the classes of %s cells do not match the gate.', num((st.gain as int) + (st.lose as int)))
+                }
+                labelGateNote.setText(note)
+                labelGateNote.setVisible(!note.isEmpty())
+                labelGateNote.setManaged(!note.isEmpty())
+            }
+
+            def requestGateCheck = {
+                long generation = checkGeneration.incrementAndGet()
+                def gates = new LinkedHashMap<String, CellGate>(state.gates as Map<String, CellGate>)
+                if (gates.isEmpty()) {
+                    state.gateStatus = new LinkedHashMap<String, Map>()
+                    showGateNotes()
+                    return
+                }
+                def work = {
+                    try {
+                        def ctx = [cells: detections, cache: new HashMap(), gates: gates]
+                        def found = new LinkedHashMap<String, Map>()
+                        for (CellGate g : gates.values()) {
+                            if (checkGeneration.get() != generation) return
+                            found.put(g.name, gateStatusIn(ctx, g))
+                        }
+                        Platform.runLater {
+                            if (checkGeneration.get() != generation) return
+                            state.gateStatus = found
+                            showGateNotes()
+                        }
+                    } catch (Throwable ignored) {
+                        // A check that cannot finish says nothing; Update checks again before writing
+                    }
+                }
+                def thread = new Thread(work as Runnable, 'phenotype-viewer-gates')
+                thread.setDaemon(true)
+                thread.start()
+            }
+
             // The classes of the cells in view. A row is [class name, count, percent,
             // PathClass or null]. Every class is outlined in the same colour until it
             // is given its own; those choices are kept with this panel's settings on
@@ -1981,7 +2334,7 @@ class PhenotypeViewerPanel {
             def btnRemoveClass = new Button(tr('Remove from classes'))
             def btnExport = new Button(tr('Export gated cells CSV…'))
             [btnSave, btnDelete, btnAddClass, btnRemoveClass, btnExport].each { it.setMaxWidth(Double.MAX_VALUE) }
-            btnSave.setTooltip(new Tooltip(tr('Write "Gate: <name>" on every cell in scope (1 inside, 0 outside) and the count and %s on each annotation in scope.', '%')))
+            btnSave.setTooltip(new Tooltip(tr('Write "Gate: <name>" on every cell of the image (1 inside, 0 outside) and the count and %s on each annotation in scope.', '%')))
             btnAddClass.setTooltip(new Tooltip(tr('Add the gate name to the classification of the gated cells, so the other tools can pick them as a phenotype.')))
             btnRemoveClass.setTooltip(new Tooltip(tr('Remove the gate name from every cell\'s classification.')))
 
@@ -2122,6 +2475,7 @@ class PhenotypeViewerPanel {
                 btnClear.setDisable(state.current == null)
                 updateHighlight()
                 drawOverlay()
+                showGateNotes()
                 requestStatsRef.run.call()
             }
             refreshActiveRef.run = refreshActive
@@ -2307,6 +2661,123 @@ class PhenotypeViewerPanel {
 
             // ---- gate actions -----------------------------------------------------
 
+            /** The changes an update would make, and any choices, for the user to accept. True to go ahead. */
+            def confirmUpdate = { List<String> lines, List<CheckBox> choices ->
+                def dialog = new Dialog<ButtonType>()
+                def owner = labelStatus.getScene()?.getWindow()
+                if (owner != null) dialog.initOwner(owner)
+                dialog.setTitle(tr(PANEL_TITLE))
+                def go = new ButtonType(tr('Update'), ButtonBar.ButtonData.OK_DONE)
+                def stop = new ButtonType(tr('Cancel'), ButtonBar.ButtonData.CANCEL_CLOSE)
+                dialog.getDialogPane().getButtonTypes().setAll(go, stop)
+                def box = new VBox(8)
+                lines.each { String line ->
+                    def label = new Label(line)
+                    label.setWrapText(true)
+                    label.setMaxWidth(560)
+                    box.getChildren().add(label)
+                }
+                box.getChildren().addAll(choices)
+                dialog.getDialogPane().setContent(box)
+                return dialog.showAndWait().orElse(stop) == go
+            }
+
+            /**
+             * Rewrite a saved gate's measurements, with the gates nested in it, on the
+             * whole image. First the checks: anything that would make the values wrong
+             * refuses the update and says how to put it right; anything that merely
+             * changes them is listed for the user to accept. Returns the cells in the
+             * gate and the number of nested gates written, or null if nothing was.
+             */
+            def updateGate = { CellGate g ->
+                def ctx = wholeContext()
+                def st = gateStatusIn(ctx, g)
+                if (!(st.blocks as List).isEmpty()) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), (st.blocks as List).join('\n\n'))
+                    return null
+                }
+                def nested = descendantsOf(g.name).collect { CellGate k -> [gate: k, status: gateStatusIn(ctx, k)] }
+                def ready = nested.findAll { (it.status.blocks as List).isEmpty() }
+
+                def lines = []
+                int stored = st.stored as int, now = st.now as int
+                if (stored != now) {
+                    int diff = now - stored
+                    String line = tr('%s: %s → %s cells (%s).', g.name, num(stored), num(now), (diff > 0 ? '+' : '−') + num(Math.abs(diff)))
+                    if (Math.abs(diff) >= 10 && Math.abs(diff) > 0.2d * stored)
+                        // Chinese sentences follow one another without a space
+                        line += (I18n.zh() ? '' : ' ') + tr('Check on the scatter plot that the gate still covers the population.')
+                    lines.add(line)
+                }
+                (st.missing as List).each { pair ->
+                    lines.add(tr('%s cells have no value for \'%s\' and will get no gate value.', num(pair[1] as int), pair[0]))
+                }
+                // Nested gates are rewritten with their parent; the ones whose values
+                // will change are named
+                def moving = ready.findAll { it.status.stale }
+                if (!moving.isEmpty())
+                    lines.add(tr('Nested gates will be updated too: %s.', moving.collect {
+                        (it.gate.name as String) + ' (' + num(it.status.stored as int) + ' → ' + num(it.status.now as int) + ')'
+                    }.join(', ')))
+                nested.findAll { !(it.status.blocks as List).isEmpty() }.each {
+                    lines.add(tr('Nested gate \'%s\' will not be updated: %s', it.gate.name, (it.status.blocks as List)[0]))
+                }
+                // A gate whose name was added to the classes keeps them in step. If the
+                // name has gone from every class (the caller's Apply rebuilds them),
+                // putting it back is offered rather than done.
+                def all = [[gate: g, status: st]] + ready
+                def choices = []
+                def addBack = new HashMap<String, CheckBox>()
+                all.each { item ->
+                    CellGate k = item.gate as CellGate
+                    def s = item.status
+                    if (!k.inClasses) return
+                    if ((s.named as int) == 0) {
+                        if ((s.now as int) > 0) {
+                            def box = new CheckBox(tr('Add \'%s\' back to the classes of the %s gated cells', k.name, num(s.now as int)))
+                            box.setSelected(true)
+                            choices.add(box)
+                            addBack.put(k.name, box)
+                        }
+                    } else if ((s.gain as int) + (s.lose as int) > 0) {
+                        lines.add(tr('Classes will follow: %s cells gain \'%s\', %s lose it.', num(s.gain as int), k.name, num(s.lose as int)))
+                    }
+                }
+                if ((!lines.isEmpty() || !choices.isEmpty()) && !confirmUpdate(lines, choices))
+                    return null
+
+                def reclassified = new LinkedHashSet<PathObject>()
+                boolean flagsChanged = false
+                int inGate = 0
+                all.each { item ->
+                    CellGate k = item.gate as CellGate
+                    def s = item.status
+                    def r = writeGateMeasurements(ctx, k)
+                    if (k.is(g)) inGate = r.inGate as int
+                    if (!k.inClasses) return
+                    if ((s.named as int) == 0) {
+                        def box = addBack.get(k.name)
+                        if (box == null) return
+                        if (!box.isSelected()) {
+                            // Declined: the gate is no longer one whose name lives in the classes
+                            k.inClasses = false
+                            flagsChanged = true
+                            return
+                        }
+                    }
+                    reclassified.addAll(syncGateClasses(k.name, r.inside as Set<PathObject>))
+                }
+                if (flagsChanged) saveGates()
+                if (!reclassified.isEmpty())
+                    hierarchy.fireObjectClassificationsChangedEvent(hierarchy, new ArrayList<PathObject>(reclassified))
+                return [inGate: inGate, nested: moving.size()]
+            }
+            def updatedText = { CellGate g, Map done ->
+                (done.nested as int) > 0
+                        ? tr('Updated %s (%s cells) and %s nested gate(s). Press Ctrl+S to keep it.', g.name, num(done.inGate as int), done.nested)
+                        : tr('Updated %s (%s cells). Press Ctrl+S to keep it.', g.name, num(done.inGate as int))
+            }
+
             btnSave.setOnAction({ e ->
                 def g = activeGate()
                 if (g == null) return
@@ -2318,20 +2789,47 @@ class PhenotypeViewerPanel {
                         Dialogs.showErrorMessage(tr(PANEL_TITLE), problem)
                         return
                     }
-                    if (state.gates.containsKey(name) &&
+                    CellGate old = state.gates[name] as CellGate
+                    if (old != null &&
                             !Dialogs.showConfirmDialog(tr(PANEL_TITLE), tr('Replace the saved gate \'%s\'?', name)))
                         return
                     g = g.named(name)
+                    if (old != null) {
+                        // A new shape under an old name takes over that gate's values,
+                        // nested gates and class name, so it goes through the same
+                        // checks as an update. Refused or cancelled: the old gate stays.
+                        g.inClasses = old.inClasses
+                        state.gates.put(name, g)
+                        def done = updateGate(g)
+                        if (done == null) {
+                            state.gates.put(name, old)
+                            return
+                        }
+                        saveGates()
+                        state.current = null
+                        refreshGateCombo(name)
+                        refreshActive()
+                        requestGateCheck()
+                        labelStatus.setText(updatedText(g, done))
+                        return
+                    }
                     state.gates.put(name, g)
                     saveGates()
                     state.current = null
                     refreshGateCombo(name)
+                    def r = writeGateMeasurements(wholeContext(), g)
+                    refreshActive()
+                    requestGateCheck()
+                    def where = r.anns > 0 ? tr(' and on %s annotation(s)', r.anns) : tr(' (no annotation in scope, so cell measurements only)')
+                    Dialogs.showInfoNotification(tr(PANEL_TITLE),
+                            tr('Gate \'%s\': %s of %s cells. Written as \'%s\' on cells%s. Press Ctrl+S to keep it.', g.name, r.inGate, r.universe, GATE_PREFIX + g.name, where))
+                    return
                 }
-                def r = writeGateMeasurements(g)
+                def done = updateGate(g)
+                if (done == null) return
                 refreshActive()
-                def where = r.anns > 0 ? tr(' and on %s annotation(s)', r.anns) : tr(' (no annotation in scope, so cell measurements only)')
-                Dialogs.showInfoNotification(tr(PANEL_TITLE),
-                        tr('Gate \'%s\': %s of %s cells. Written as \'%s\' on cells%s. Press Ctrl+S to keep it.', g.name, r.inGate, r.universe, GATE_PREFIX + g.name, where))
+                requestGateCheck()
+                labelStatus.setText(updatedText(g, done))
             })
 
             btnDelete.setOnAction({ e ->
@@ -2355,6 +2853,7 @@ class PhenotypeViewerPanel {
                 saveGates()
                 boolean wasShown = state.showIn == name
                 refreshGateCombo(null)
+                requestGateCheck()
                 // The deleted gate was the population on screen: back to all cells
                 if (wasShown)
                     axesChanged(false)
@@ -2363,30 +2862,39 @@ class PhenotypeViewerPanel {
             })
 
             btnAddClass.setOnAction({ e ->
-                def name = state.active
+                def name = state.active as String
                 if (name == null) return
-                def members = state.members as List<PathObject>
-                // Start clean so cells that left the gate lose the name
-                def changed = new LinkedHashSet<PathObject>(stripFromClasses(name))
-                for (PathObject c : members) {
-                    def parts = c.getPathClass() == null ? [] : new ArrayList<String>(PathClassTools.splitNames(c.getPathClass()))
-                    parts.add(name)
-                    c.setPathClass(PathClass.fromCollection(parts))
-                    changed.add(c)
+                CellGate g = state.gates[name] as CellGate
+                // Like the gate's measurements, on every cell of the image
+                def ctx = wholeContext()
+                def blocks = gateBlocks(ctx, g)
+                if (!blocks.isEmpty()) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), blocks.join('\n\n'))
+                    return
                 }
-                hierarchy.fireObjectClassificationsChangedEvent(hierarchy, new ArrayList<>(changed))
+                def inside = new HashSet<PathObject>(membersIn(ctx, g).members as List<PathObject>)
+                // Cells that left the gate lose the name
+                def changed = syncGateClasses(name, inside)
+                g.inClasses = true
+                saveGates()
+                if (!changed.isEmpty())
+                    hierarchy.fireObjectClassificationsChangedEvent(hierarchy, new ArrayList<PathObject>(changed))
                 refreshActive()
+                requestGateCheck()
                 Dialogs.showInfoNotification(tr(PANEL_TITLE),
-                        tr('Added \'%s\' to the classification of %s cells. Other tools can now use \'%s+\'. Press Ctrl+S to keep it.', name, members.size(), name))
+                        tr('Added \'%s\' to the classification of %s cells. Other tools can now use \'%s+\'. Press Ctrl+S to keep it.', name, inside.size(), name))
             })
 
             btnRemoveClass.setOnAction({ e ->
-                def name = state.active
+                def name = state.active as String
                 if (name == null) return
                 def changed = stripFromClasses(name)
+                (state.gates[name] as CellGate).inClasses = false
+                saveGates()
                 if (!changed.isEmpty())
                     hierarchy.fireObjectClassificationsChangedEvent(hierarchy, changed)
                 refreshActive()
+                requestGateCheck()
                 labelStatus.setText(tr('Removed \'%s\' from the classification of %s cells.', name, changed.size()))
             })
 
@@ -2431,7 +2939,7 @@ class PhenotypeViewerPanel {
             def compositionBar = new HBox(12, new Label(tr('Composition')), cbAllClasses, cbHighlight)
             compositionBar.setAlignment(Pos.CENTER_LEFT)
             def side = new VBox(8,
-                    new Label(tr('Gate')), comboGate, toolBox, labelGate,
+                    new Label(tr('Gate')), comboGate, toolBox, labelGate, labelGateNote,
                     compositionBar, table, labelShown, tableHint,
                     btnSave, btnDelete,
                     new Separator(), btnAddClass, btnRemoveClass,
@@ -2461,7 +2969,7 @@ class PhenotypeViewerPanel {
             def centre = new HBox(12, leftSplit, side)
             VBox.setVgrow(centre, Priority.ALWAYS)
 
-            def root = new VBox(8, scopeBar, axisBar, umapHint, new Separator(), centre, labelStatus)
+            def root = new VBox(8, scopeBar, axisBar, umapHint, new Separator(), centre, labelStale, labelStatus)
             root.setPadding(new Insets(10))
 
             def stage = new Stage()
@@ -2469,8 +2977,9 @@ class PhenotypeViewerPanel {
             stage.initOwner(qupath.getStage())
             stage.setScene(new Scene(root, 1160, 820))
             stage.setOnHidden({ e ->
-                // Any statistics still being computed are no longer wanted
+                // Any statistics or gate checks still running are no longer wanted
                 statsGeneration.incrementAndGet()
+                checkGeneration.incrementAndGet()
                 hierarchy.getSelectionModel().removePathObjectSelectionListener(selectionListener)
                 for (def v : qupath.getViewerManager().getAllViewers()) {
                     v.getCustomOverlayLayers().remove(overlay)
@@ -2490,6 +2999,7 @@ class PhenotypeViewerPanel {
             rebuildPlot()
             refreshActive()
             requestRedraw()
+            requestGateCheck()
         }
     }
 }

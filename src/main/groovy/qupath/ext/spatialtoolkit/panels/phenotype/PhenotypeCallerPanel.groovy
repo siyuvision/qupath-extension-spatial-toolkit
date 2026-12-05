@@ -33,8 +33,11 @@ import javafx.scene.chart.AreaChart
 import javafx.scene.chart.NumberAxis
 import javafx.scene.chart.XYChart
 import javafx.scene.control.Button
+import javafx.scene.control.ButtonBar
+import javafx.scene.control.ButtonType
 import javafx.scene.control.CheckBox
 import javafx.scene.control.ComboBox
+import javafx.scene.control.Dialog
 import javafx.scene.control.Label
 import javafx.scene.control.ScrollPane
 import javafx.scene.control.Separator
@@ -59,6 +62,7 @@ import qupath.lib.gui.viewer.overlays.AbstractOverlay
 import qupath.lib.images.ImageData
 import qupath.lib.objects.PathObject
 import qupath.lib.objects.classes.PathClass
+import qupath.lib.objects.classes.PathClassTools
 import qupath.lib.regions.ImageRegion
 import static qupath.lib.gui.scripting.QPEx.getCurrentViewer
 import static qupath.lib.gui.scripting.QPEx.getProject
@@ -165,6 +169,10 @@ class Zh {
         ' Thresholds auto-saved for Spatial Figures (%s).': '阈值已自动保存，供空间作图使用（%s）。',
         ' Open a project image so thresholds can be auto-saved for Spatial Figures.': '请打开项目中的图像，阈值才能自动保存供空间作图使用。',
         'Classified %s cells into %s classes.': '已将 %s 个细胞分为 %s 类。',
+        '%s cells carry gate names in their classes (%s). Applying will remove them. The Phenotype viewer will offer to add them back when you press Update.':
+                '有 %s 个细胞的分类里带着门的名称（%s）。应用分类会把这些名称去掉。之后在表型查看器里点“更新门测量值”时，可以选择加回去。',
+        'Apply': '应用',
+        'Cancel': '取消',
         'Threshold:': '阈值：',
         'Negative class:': '阴性分类：',
         '%s cells   ·   %s markers detected from the image channels   ·   compartments available: %s': '%s 个细胞   ·   从图像通道识别出 %s 个 marker   ·   可用区室：%s',
@@ -477,6 +485,7 @@ class PhenotypeCallerPanel {
     private static final PANEL_TITLE = 'Phenotype caller'
     private static final THRESHOLDS_PREFS = java.util.prefs.Preferences.userRoot().node('qupath.ia4u.spatial')
     private static final THRESHOLDS_FILENAME = 'phenotype_thresholds.csv'
+    private static final VIEWER_GATES_KEY = 'spatialtoolkit.viewer.gates.v1'
     private static final DISPLAY_FLOOR_FRACTION = 0.65d
     private static final CELL_COMPARTMENTS = ['Nucleus', 'Cytoplasm', 'Membrane', 'Cell']
     private static final WHOLE_OBJECT = 'Whole object (no compartments)'
@@ -1430,12 +1439,71 @@ class PhenotypeCallerPanel {
                 return file
             }
 
+            /**
+             * Gate names the Phenotype viewer added to the cells' classes ("Add to
+             * classes"). Applying rebuilds every class from the markers alone, so these
+             * names go, and with them the phenotype the other tools were picking.
+             */
+            def gateNamesInClasses = {
+                def names = ImageSettings.load(panelImageData, VIEWER_GATES_KEY).keySet()
+                def found = new LinkedHashSet<String>()
+                int cells = 0
+                if (names.isEmpty()) return [names: found, cells: cells]
+                def perClass = new HashMap<PathClass, List<String>>()
+                for (PathObject det : detections) {
+                    def pc = det.getPathClass()
+                    if (pc == null) continue
+                    def hit = perClass.get(pc)
+                    if (hit == null) {
+                        hit = PathClassTools.splitNames(pc).findAll { names.contains(it) }
+                        perClass.put(pc, hit)
+                    }
+                    if (hit.isEmpty()) continue
+                    cells++
+                    found.addAll(hit)
+                }
+                return [names: found, cells: cells]
+            }
+
             def btnApply = new Button(tr('Apply classifications'))
             btnApply.setOnAction({ e ->
                 def r = buildClasses()
                 if (r == null) {
                     Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Set a threshold for at least one marker first.'))
                     return
+                }
+                def carried = gateNamesInClasses()
+                if ((carried.cells as int) > 0) {
+                    def dialog = new Dialog<ButtonType>()
+                    def owner = btnApply.getScene()?.getWindow()
+                    if (owner != null) dialog.initOwner(owner)
+                    dialog.setTitle(tr(PANEL_TITLE))
+                    def go = new ButtonType(tr('Apply'), ButtonBar.ButtonData.OK_DONE)
+                    def stop = new ButtonType(tr('Cancel'), ButtonBar.ButtonData.CANCEL_CLOSE)
+                    dialog.getDialogPane().getButtonTypes().setAll(go, stop)
+                    def message = new Label(tr('%s cells carry gate names in their classes (%s). Applying will remove them. The Phenotype viewer will offer to add them back when you press Update.',
+                            carried.cells, (carried.names as Collection).join(', ')))
+                    message.setWrapText(true)
+                    message.setMaxWidth(520)
+                    dialog.getDialogPane().setContent(message)
+                    if (dialog.showAndWait().orElse(stop) != go)
+                        return
+                    // A gate saved before the viewer recorded "added to classes" is only
+                    // known to be one by the classes about to be rebuilt. Note it on the
+                    // gate's record (its sixth field), so the viewer can still offer
+                    // the name back. Fields are separated by U+001D.
+                    def gates = ImageSettings.load(panelImageData, VIEWER_GATES_KEY)
+                    boolean noted = false
+                    (carried.names as Collection<String>).each { String name ->
+                        def fields = new ArrayList<String>((gates[name] as String).split('\u001D', -1) as List<String>)
+                        if (fields.size() >= 6) return
+                        while (fields.size() < 5) fields.add('')
+                        fields.add('true')
+                        gates[name] = fields.join('\u001D')
+                        noted = true
+                    }
+                    if (noted)
+                        ImageSettings.save(panelImageData, VIEWER_GATES_KEY, gates)
                 }
                 r.assignment.each { det, pc -> det.setPathClass(pc) }
                 def hierarchy = getCurrentViewer().getImageData().getHierarchy()
