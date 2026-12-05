@@ -57,6 +57,8 @@ import javafx.scene.control.TableCell
 import javafx.scene.control.TableColumn
 import javafx.scene.control.TableRow
 import javafx.scene.control.TableView
+import javafx.scene.control.SeparatorMenuItem
+import javafx.scene.control.cell.CheckBoxTableCell
 import javafx.scene.control.ToggleButton
 import javafx.scene.control.ToggleGroup
 import javafx.scene.control.Tooltip
@@ -199,9 +201,16 @@ class Zh {
         'Shown': '图上',
         'Colour': '颜色',
         'All classes': '全选',
+        'Default colour': '恢复默认颜色',
+        'Yellow': '黄色',
+        'Green': '绿色',
+        'Red': '红色',
+        'Magenta': '品红',
+        'Cyan': '青色',
+        'White': '白色',
         'Tick: outline every class on the image. Untick: clear every tick, then tick the classes you want.': '勾选：在图像上勾出全部分类。取消：清空所有勾，再逐个勾选想看的分类。',
-        'Tick the classes to outline. Double-click a row for that class alone (with Shift or Ctrl: add or remove it). Click a colour to change it.':
-                '打勾选择要在图上勾出的分类。双击一行只看这一类（按住 Shift 或 Ctrl 双击：加选或去掉）。点颜色块可单独换颜色。',
+        'Tick the classes to outline. Double-click a row for that class alone (with Shift or Ctrl: add or remove it). Click a colour to pick any colour, or right-click a row for a named colour or the default.':
+                '打勾选择要在图上勾出的分类。双击一行只看这一类（按住 Shift 或 Ctrl 双击：加选或去掉）。点颜色块可任选颜色；右键某一行可直接选常用颜色或恢复默认颜色。',
         'On the image: %s of %s classes (%s cells).': '图上显示 %s / %s 个分类（%s 个细胞）。',
         'On the image: all %s classes (%s cells).': '图上显示全部 %s 个分类（%s 个细胞）。',
         'All cells in scope': '范围内全部细胞',
@@ -665,52 +674,6 @@ class GatedCellsOverlay extends AbstractOverlay {
         } finally {
             g2d.dispose()
         }
-    }
-}
-
-
-// ---------------------------------------------------------------------------
-// The "Shown" column of the class table: a tick box per class.
-// ---------------------------------------------------------------------------
-
-class ShownCell extends TableCell<List, String> {
-
-    private final CheckBox box = new CheckBox()
-    private final Closure isShown
-    private final Closure onToggle
-
-    /** isShown(row) says whether the row is ticked; onToggle(row, ticked) is called when the user clicks the box. */
-    ShownCell(Closure isShown, Closure onToggle) {
-        this.isShown = isShown
-        this.onToggle = onToggle
-        // An action is a click by the user; setting the tick from code fires none
-        box.setOnAction({ e ->
-            List row = currentRow()
-            if (row != null)
-                this.onToggle.call(row, box.isSelected())
-        })
-        setContentDisplay(ContentDisplay.GRAPHIC_ONLY)
-        setStyle('-fx-alignment: CENTER;')
-    }
-
-    private List currentRow() {
-        def tv = getTableView()
-        int i = getIndex()
-        if (tv == null || i < 0 || i >= tv.getItems().size())
-            return null
-        return (List) tv.getItems().get(i)
-    }
-
-    @Override
-    protected void updateItem(String item, boolean empty) {
-        super.updateItem(item, empty)
-        List row = currentRow()
-        if (empty || row == null) {
-            setGraphic(null)
-            return
-        }
-        box.setSelected((boolean) isShown.call(row))
-        setGraphic(box)
     }
 }
 
@@ -2142,7 +2105,19 @@ class PhenotypeViewerPanel {
             // the image and leave QuPath's class colours alone.
             def updateHighlightRef = [run: {}]
             def filterChangedRef = [run: {}]
-            def DEFAULT_OUTLINE = Color.web('#ffd700')
+            // The yellow in the top row of the colour picker, so it can be found again
+            // there after a class was given another colour
+            def DEFAULT_OUTLINE = Color.web('#ffff00')
+            // Offered by name on a row's right-click menu: the outline colours of the
+            // figure rules (references/figure-style.md), every one of them a square of
+            // the colour picker. Orange (#ff8000) is left out: the picker has no such square.
+            def NAMED_COLOURS = new LinkedHashMap<String, Color>([
+                    Yellow : Color.web('#ffff00'),
+                    Green  : Color.web('#00ff00'),
+                    Red    : Color.web('#ff0000'),
+                    Magenta: Color.web('#ff00ff'),
+                    Cyan   : Color.web('#00ffff'),
+                    White  : Color.web('#ffffff')])
             state.classColours = new HashMap<String, Color>()
             viewSettings.each { String k, String v ->
                 if (!k.startsWith('colour.')) return
@@ -2155,6 +2130,12 @@ class PhenotypeViewerPanel {
             // Unclassified cells go under an empty name, whatever the language
             def colourKey = { List row -> row[3] == null ? '' : row[0] as String }
             def rowColour = { List row -> (state.classColours.get(colourKey(row)) ?: DEFAULT_OUTLINE) as Color }
+            /** The colour as text, e.g. "Yellow #ffff00": what the colour column holds, so it can be read without seeing it. */
+            def colourText = { Color c ->
+                String hex = String.format('#%06x', packRgb(c))
+                String named = NAMED_COLOURS.find { k, v -> packRgb(v) == packRgb(c) }?.key
+                return named == null ? hex : tr(named) + ' ' + hex
+            }
             def pickRowColour = { List row, Color c ->
                 String key = colourKey(row)
                 def map = ImageSettings.load(imageData, VIEW_KEY)
@@ -2172,6 +2153,9 @@ class PhenotypeViewerPanel {
             def table = new TableView<List>()
             table.setPrefHeight(220)
             table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY)
+            // Only the tick boxes are edited; a tick box in a table is live only when
+            // the table is editable
+            table.setEditable(true)
             def classNames = { table.getItems().collect { it[0] as String } }
             /** Tick or untick one class. Every class ticked is the same as no filter. */
             def setShown = { String name, boolean on ->
@@ -2182,17 +2166,45 @@ class PhenotypeViewerPanel {
                 state.filterByUser = true
                 filterChangedRef.run.call()
             }
-            def colShown = new TableColumn<List, String>(tr('Shown'))
-            colShown.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[0] as String) })
-            colShown.setCellFactory({ col ->
-                new ShownCell({ List row -> state.classFilter == null || (state.classFilter as Set).contains(row[0]) },
-                        { List row, boolean on -> setShown(row[0] as String, on) })
-            })
+            // One tick property per class, the same object every time it is asked
+            // for. A tick box bound to it and a value set on it by code (the QuPath
+            // MCP sets the cell value of a Boolean column) are then one and the same,
+            // and both go through setShown. When the ticks change any other way, they
+            // are copied back here with syncingShown set, so that is not read as a click.
+            state.shownProps = new HashMap<String, javafx.beans.property.SimpleBooleanProperty>()
+            state.syncingShown = false
+            def shownProperty = { String name ->
+                def p = state.shownProps.get(name) as javafx.beans.property.SimpleBooleanProperty
+                if (p == null) {
+                    p = new javafx.beans.property.SimpleBooleanProperty(state.classFilter == null || (state.classFilter as Set).contains(name))
+                    p.addListener({ o, was, now ->
+                        if (!state.syncingShown)
+                            setShown(name, now as boolean)
+                    } as javafx.beans.value.ChangeListener)
+                    state.shownProps.put(name, p)
+                }
+                return p
+            }
+            def syncShown = {
+                def only = state.classFilter as Set<String>
+                state.syncingShown = true
+                try {
+                    state.shownProps.each { String name, p -> p.set(only == null || only.contains(name)) }
+                } finally {
+                    state.syncingShown = false
+                }
+            }
+            def colShown = new TableColumn<List, Boolean>(tr('Shown'))
+            colShown.setCellValueFactory({ cdf -> shownProperty(cdf.getValue()[0] as String) })
+            colShown.setCellFactory(CheckBoxTableCell.forTableColumn(colShown))
+            colShown.setEditable(true)
+            colShown.setStyle('-fx-alignment: CENTER;')
             colShown.setMaxWidth(46)
             colShown.setMinWidth(40)
             def colColour = new TableColumn<List, String>(tr('Colour'))
-            colColour.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[0] as String) })
-            colColour.setCellFactory({ col -> new SwatchCell(rowColour, pickRowColour) })
+            colColour.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(colourText(rowColour(cdf.getValue()))) })
+            // The column's text changes with the colour; refreshed once the picker is done
+            colColour.setCellFactory({ col -> new SwatchCell(rowColour, { List row, Color c -> pickRowColour(row, c); Platform.runLater { table.refresh() } }) })
             colColour.setMaxWidth(56)
             colColour.setMinWidth(50)
             def colClass = new TableColumn<List, String>(tr('Class'))
@@ -2206,6 +2218,7 @@ class PhenotypeViewerPanel {
             colPct.setMaxWidth(120)
             colPct.setMinWidth(70)
             [colShown, colColour, colClass, colCount, colPct].each { it.setSortable(false) }
+            [colColour, colClass, colCount, colPct].each { it.setEditable(false) }
             table.getColumns().addAll(colShown, colColour, colClass, colCount, colPct)
             table.setPlaceholder(new Label(tr('No cells in the gate.')))
             // Double-click a class: outline only its cells; again: back to every
@@ -2226,13 +2239,36 @@ class PhenotypeViewerPanel {
                     state.filterByUser = true
                     filterChangedRef.run.call()
                 })
+                // Right-click: a named colour, or back to the one every class starts
+                // with. One level, no submenu: each item can be clicked by its text.
+                def rowMenu = new ContextMenu()
+                NAMED_COLOURS.each { String key, Color colour ->
+                    def item = new MenuItem(tr(key))
+                    def swatch = new javafx.scene.shape.Rectangle(12, 12, colour)
+                    swatch.setStroke(Color.GRAY)
+                    item.setGraphic(swatch)
+                    item.setOnAction({ e ->
+                        if (row.isEmpty()) return
+                        pickRowColour(row.getItem(), colour)
+                        table.refresh()
+                    })
+                    rowMenu.getItems().add(item)
+                }
+                def itemDefault = new MenuItem(tr('Default colour'))
+                itemDefault.setOnAction({ e ->
+                    if (row.isEmpty()) return
+                    pickRowColour(row.getItem(), DEFAULT_OUTLINE)
+                    table.refresh()
+                })
+                rowMenu.getItems().addAll(new SeparatorMenuItem(), itemDefault)
+                row.emptyProperty().addListener({ o, was, now -> row.setContextMenu(now ? null : rowMenu) })
                 return row
             })
             def cbAllClasses = new CheckBox(tr('All classes'))
             cbAllClasses.setSelected(true)
             cbAllClasses.setTooltip(new Tooltip(tr('Tick: outline every class on the image. Untick: clear every tick, then tick the classes you want.')))
             def labelShown = new Label()
-            def tableHint = new Label(tr('Tick the classes to outline. Double-click a row for that class alone (with Shift or Ctrl: add or remove it). Click a colour to change it.'))
+            def tableHint = new Label(tr('Tick the classes to outline. Double-click a row for that class alone (with Shift or Ctrl: add or remove it). Click a colour to pick any colour, or right-click a row for a named colour or the default.'))
             tableHint.setWrapText(true)
             // Never cut the text short; the table gives up the room instead
             tableHint.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE)
@@ -2297,7 +2333,7 @@ class PhenotypeViewerPanel {
                 state.syncingAll = false
                 if (only != null && !only.isEmpty() && !cbHighlight.isSelected())
                     cbHighlight.setSelected(true)
-                table.refresh()
+                syncShown()
                 updateHighlight()
                 requestStatsRef.run.call()
             }
@@ -2379,6 +2415,7 @@ class PhenotypeViewerPanel {
                 colCount.setText(g == null ? tr('Cells') : tr('In gate'))
                 colPct.setText(g == null ? tr('%s of listed cells', '%') : tr('%s of gate', '%'))
                 table.setItems(FXCollections.observableArrayList(rows))
+                syncShown()
 
                 boolean saved = state.active != null
                 btnSave.setDisable(g == null)
@@ -2851,11 +2888,15 @@ class PhenotypeViewerPanel {
             // ---- layout -----------------------------------------------------------
 
             def toolBox = new HBox(6, tbLasso, tbRect, btnClear)
-            def compositionBar = new HBox(12, new Label(tr('Composition')), cbAllClasses, cbHighlight)
+            // The table's heading sits right above it, with nothing in between: the
+            // QuPath MCP names a control after the label just before it, so the table
+            // can be addressed as control="Composition". Its two switches go below.
+            def labelComposition = new Label(tr('Composition'))
+            def compositionBar = new HBox(12, cbAllClasses, cbHighlight)
             compositionBar.setAlignment(Pos.CENTER_LEFT)
             def side = new VBox(8,
                     new Label(tr('Gate')), comboGate, toolBox, labelGate, labelGateNote,
-                    compositionBar, table, labelShown, tableHint,
+                    labelComposition, table, compositionBar, labelShown, tableHint,
                     btnSave, btnDelete,
                     new Separator(), btnAddClass, btnRemoveClass,
                     new Separator(), btnExport)
