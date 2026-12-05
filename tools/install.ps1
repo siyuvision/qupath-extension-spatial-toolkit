@@ -71,7 +71,11 @@ Write-Host "Toolkit jars in extensions: $($left.Name -join ', ')"
 if (-not $NoStart) {
     if (-not $exe) { $exe = Join-Path $env:LOCALAPPDATA 'QuPath-0.7.0\QuPath-0.7.0.exe' }
     if (Test-Path $exe) {
-        Start-Process $exe
+        # Through Explorer, so QuPath gets the user's own environment. Started
+        # from this script it inherits whatever launched the script, and from
+        # Git Bash that PATH has lost the CUDA folders: DJL then finds no GPU
+        # and loads the CPU-only PyTorch for the whole session.
+        Start-Process explorer.exe -ArgumentList "`"$exe`""
         Write-Host "Started $exe. Check Extensions > Spatial Toolkit > About: it should say $version."
     } else {
         Write-Host "Installed. Start QuPath yourself (not found at $exe)."
