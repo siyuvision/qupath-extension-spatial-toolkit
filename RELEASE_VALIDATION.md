@@ -1,3 +1,27 @@
+# 0.5.4 验证记录
+
+表型查看器分类表：默认轮廓色改为色板里的黄色、右键常用颜色与恢复默认、可由 QuPath MCP 直接勾选和读取颜色。
+
+环境：Windows、QuPath 0.7.0、JDK 25。独立 QuPath 实例，课程项目副本上的 LuCa 1x1，InstanSeg 分割（7,091 个细胞）、全部 Otsu 判定并应用（49 个分类）；候选 JAR 用独立 classloader 加载，测试后不保存。第 1–6 项只用 QuPath MCP（qupath-gui-driver）的 describe / select / click / screenshot，不用遍历场景图的脚本。
+
+| 检查 | 实测 |
+|---|---|
+| 默认色 | 各行与图上轮廓均为 `#ffff00`，即颜色选择器最上面一排的黄色；原 `#ffd700` 不在色板中 |
+| 1. `qupath_describe` | `#26 TableView "Composition" columns=[Shown, Colour, Class, Cells, % of listed cells]`，行如 `false | Yellow #ffff00 | Other | 2074 | 29.2` |
+| 2. 取消一类 | 全选后 `qupath_select(text="CK", check=false, control="Composition")` → `unchecked 1 rows of TableView`；状态行 `all 49 classes (7091 cells)` → `48 of 49 classes (5750 cells)` |
+| 3. 只看三类 | 取消 `All classes` 后 `0 of 49`；三次 `check=true` 各 `checked 1 rows of TableView`；`3 of 49 classes (538 cells)` = 368 + 90 + 80 |
+| 4. 看不见的行 | 表格只画前 20 行，对第 23 行 `CD8: PD1: CK` 勾选生效：`4 of 49 classes (553 cells)` |
+| 5. 右键颜色 | `qupath_click(text="FoxP3: PD1", button="right")` 列出 Yellow / Green / Red / Magenta / Cyan / White / Default colour；点 `Green` 后该行 `Green #00ff00`，截图上 90 个细胞为绿色轮廓 |
+| 6. 重开 | 切到 Phenotype caller 再切回，`Green #00ff00` 仍在；勾选按设计清空 |
+| 7. 鼠标操作（桌面输入工具发真实事件） | 点勾选框、前台双击只看一类与再双击恢复、Shift + 双击加选和去掉、点 `All classes`、右键打开菜单均正常；菜单项和 `Default colour` 用 MCP 点击生效 |
+| 中文界面 | 表名"分类组成"、列名、菜单"黄色 … 恢复默认颜色"、颜色列"黄色 #ffff00"；`control="分类组成"` 可勾选 |
+| QuPath 的选择 | 全程为 0 个 |
+| 检查 / 构建 | check_i18n 6 / 6 PASS，lint 通过，sync_panels --check 六个面板 ok，shadowJar 成功；发布 JAR 与实测候选 JAR 仅版本号不同 |
+
+限制：点色块后在色板里选色这一步没有用真实鼠标验证（桌面输入工具点不进 JavaFX 弹出窗口；色块能打开色板）。MCP 的 `qupath_select` 不带 `control` 时会先匹配其他下拉框（`text="CK"` 命中 `Cells:` 的 `CK+`），对这张表要带 `control="Composition"`；右键和双击只对当前画出来的行有效，类名与 X / Y 下拉框的值相同时 `qupath_click` 会命中下拉框。
+
+---
+
 # 0.5.3 验证记录
 
 表型查看器：群体统计改为"项目 / 数值"两列小表。
