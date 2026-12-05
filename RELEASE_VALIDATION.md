@@ -1,3 +1,35 @@
+# 0.5.2 验证记录
+
+表型查看器：门测量值的过期提示、Update 前检查、写入不再看范围；表型判定：Apply 前的门名提醒。
+
+环境：Windows、QuPath 0.7.0、JDK 25。独立 QuPath 实例，课程项目副本上的 LuCa 1x1，InstanSeg 重新分割（7,091 个细胞，GPU）、全部 Otsu 判定并应用（49 个分类）；图像属性里原有 4 字段的旧门 CD8PD1、TumourPDL1、MacPDL1。候选 JAR 用独立 classloader 加载，测试后不保存。原计划在用户正在运行的会话（6,315 个细胞，仅在内存中）上备份后测试；该会话在测试前已关闭，未能使用。
+
+| 检查 | 实测 |
+|---|---|
+| 打开查看器 | 三个门均未写入，全部点名；CD8PD1 更新后重开，只点名 TumourPDL1、MacPDL1 |
+| 选 MacPDL1 | "Not written for the current cells." |
+| Update | 复核框"MacPDL1: 0 → 246 cells (+246). Check on the scatter plot…"；取消则不写；确认后值为 1 的细胞 246 个 = 面板门内细胞数，7,091 个细胞都有值，提示消失 |
+| 无变化时再 Update | 不弹框，直接写入 |
+| 范围 | 左半图作范围后 Update：7,091 个细胞仍都有值；右半 3,598 个细胞中值为 1 的仍为 110 个；范围内标注 `cells` 136、`% of cells` 3.89（独立计算一致）；范围外标注原有的值保留 |
+| 下级门 | 清掉父子两门的值后更新父门，复核框列"Nested gates will be updated too: TmpKid (0 → 106)"，确认后 246 / 106；下级门无变化时不列出、不弹框 |
+| 上级 marker 群体 | CD68+ 内的门，CD68 取消勾选后：被点名，`Cells` 列表不再有 CD68+，Update 被阻断并提示"…is inside CD68+, but CD68 has no threshold now…"，原有 247 个值未动；勾回后正常 |
+| 换区室 | CD68 改 Nucleus：Update MacPDL1 被阻断，"…was drawn on 'Cell: CD68 (Opal 620): Mean', but CD68 is now measured as 'Nucleus: CD68 (Opal 620): Mean'…"；改回 Cell（阈值 0.5402 不变）后正常 |
+| 测量值不存在 | 阻断，"Measurement 'Cell: Nope: Mean' is missing on 7,091 cells…"，未写入任何值 |
+| 少量缺值 | 12 个细胞缺 PDL1 值：复核框"246 → 245 cells (−1)"和"12 cells have no value…"；确认后 7,079 个细胞有值，这 12 个没有；补回后恢复 246 |
+| Add to classes | 109 个细胞带门名，记录第 6 字段 true |
+| 表型判定 Apply | 弹出"109 cells carry gate names in their classes (CD8PD1)…"；取消不变；确认后门名为 0 |
+| 加回门名 | 查看器点名 CD8PD1，"the classes of 109 cells do not match the gate"；复核框默认勾选"Add 'CD8PD1' back…"；确认后 109 个门内细胞恢复门名 |
+| 分类跟随 | 人为改 8 个细胞后，"5 cells gain 'CD8PD1', 3 lose it"，确认后一致 |
+| 拒绝加回 | 取消勾选后确认：门名仍为 0，记录第 6 字段 false，不再点名 |
+| 旧存档 | 5 字段记录照常读取；分类里有门名时推断为加入过分类（去掉 2 个细胞的门名即被判过期）；表型判定确认 Apply 后记录补为 6 字段 true |
+| 中文界面 | 点名行、过期提示、复核框、阻断框、表型判定提醒均为中文 |
+| QuPath 的选择 | 各组测试前后均为 0 个 |
+| 检查 / 构建 | check_i18n 6 / 6 PASS，lint 通过，sync_panels --check 六个面板 ok，shadowJar 成功；发布 JAR 与实测候选 JAR 仅版本号不同 |
+
+限制：`Save gate…` 覆盖同名门的路径、门名重名的阻断、UMAP 轴的门未实测；未在真实全片数据上测速度。
+
+---
+
 # 0.5.1 验证记录
 
 表型查看器：群体统计、删除 Select in QuPath、分类多选打勾、轮廓默认同一种颜色。
