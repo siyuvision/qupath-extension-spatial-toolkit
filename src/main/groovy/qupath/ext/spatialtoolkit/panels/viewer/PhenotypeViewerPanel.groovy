@@ -6,9 +6,9 @@ package qupath.ext.spatialtoolkit.panels.viewer
  * A flow-cytometry style look at classified cells: one marker against another
  * (or UMAP from Spatial Figures). Plot every cell, the cells positive or
  * negative for one marker, or the cells of a saved gate; draw a gate with the
- * lasso or a rectangle and its cells are outlined on the image in their class
- * colours. The table lists the classes of the cells in view; double-click one
- * to outline only that class.
+ * lasso or a rectangle and its cells are outlined on the image. The table
+ * lists the classes of the cells in view: tick the ones to outline, and give
+ * any of them its own colour.
  *
  * A gate is only a picture until it is saved. "Save gate" writes it into the
  * data QuPath itself counts and exports:
@@ -179,10 +179,11 @@ class Zh {
         'Shown': '图上',
         'Colour': '颜色',
         'All classes': '全选',
-        'Outline every class on the image. Double-click a row to outline only that class.': '在图像上勾出全部分类。双击某一行则只勾出这一类。',
-        'Double-click a class to outline only its cells on the image. Click its colour to change it (this is the class colour in QuPath).':
-                '双击某个分类，图像上只勾出这一类细胞。点颜色块可改颜色（改的就是 QuPath 里这个分类的颜色）。',
-        'On the image: only %s (%s cells). Tick "All classes" to show every class again.': '图上只显示 %s（%s 个细胞）。勾选“全选”恢复显示全部分类。',
+        'Tick: outline every class on the image. Untick: clear every tick, then tick the classes you want.': '勾选：在图像上勾出全部分类。取消：清空所有勾，再逐个勾选想看的分类。',
+        'Tick the classes to outline. Double-click a row for that class alone (with Shift or Ctrl: add or remove it). Click a colour to change it.':
+                '打勾选择要在图上勾出的分类。双击一行只看这一类（按住 Shift 或 Ctrl 双击：加选或去掉）。点颜色块可单独换颜色。',
+        'On the image: %s of %s classes (%s cells).': '图上显示 %s / %s 个分类（%s 个细胞）。',
+        'On the image: all %s classes (%s cells).': '图上显示全部 %s 个分类（%s 个细胞）。',
         'All cells in scope': '范围内全部细胞',
         'Cells:': '细胞：',
         'Plot all cells in scope, the cells positive or negative for one marker (Phenotype Caller threshold), or the cells of a saved gate. A gate drawn while a population is shown is nested in it.':
@@ -605,6 +606,52 @@ class GatedCellsOverlay extends AbstractOverlay {
 
 
 // ---------------------------------------------------------------------------
+// The "Shown" column of the class table: a tick box per class.
+// ---------------------------------------------------------------------------
+
+class ShownCell extends TableCell<List, String> {
+
+    private final CheckBox box = new CheckBox()
+    private final Closure isShown
+    private final Closure onToggle
+
+    /** isShown(row) says whether the row is ticked; onToggle(row, ticked) is called when the user clicks the box. */
+    ShownCell(Closure isShown, Closure onToggle) {
+        this.isShown = isShown
+        this.onToggle = onToggle
+        // An action is a click by the user; setting the tick from code fires none
+        box.setOnAction({ e ->
+            List row = currentRow()
+            if (row != null)
+                this.onToggle.call(row, box.isSelected())
+        })
+        setContentDisplay(ContentDisplay.GRAPHIC_ONLY)
+        setStyle('-fx-alignment: CENTER;')
+    }
+
+    private List currentRow() {
+        def tv = getTableView()
+        int i = getIndex()
+        if (tv == null || i < 0 || i >= tv.getItems().size())
+            return null
+        return (List) tv.getItems().get(i)
+    }
+
+    @Override
+    protected void updateItem(String item, boolean empty) {
+        super.updateItem(item, empty)
+        List row = currentRow()
+        if (empty || row == null) {
+            setGraphic(null)
+            return
+        }
+        box.setSelected((boolean) isShown.call(row))
+        setGraphic(box)
+    }
+}
+
+
+// ---------------------------------------------------------------------------
 // The colour column of the class table: a swatch that opens a colour picker.
 // ---------------------------------------------------------------------------
 
@@ -767,7 +814,8 @@ class PhenotypeViewerPanel {
                 showIn     : null,     // the population plotted: a saved gate's name, a marker population key, or null for all
                 members    : [],       // cells of the active gate, or of the whole population when none is drawn
                 wholeScope : true,     // members is simply every cell in scope
-                classFilter: null,     // the one class outlined on the image, or null for all
+                classFilter: null,     // the classes outlined on the image (a set of names), or null for all
+                filterByUser: false,   // the user ticked classes; otherwise the default for the view applies
                 shown      : [],       // the cells outlined on the image
                 drawing    : null,
                 panLast    : null,
@@ -1082,31 +1130,6 @@ class PhenotypeViewerPanel {
                         "Gate ${name}: % of parent".toString())
             if (!allAnns.isEmpty())
                 hierarchy.fireObjectMeasurementsChangedEvent(hierarchy, allAnns)
-        }
-
-        /** A highlight colour unlike every channel on screen. */
-        def pickHighlightColour = {
-            def shown = []
-            try {
-                viewer.getImageDisplay().selectedChannels().each { info ->
-                    def c = info.getColor()
-                    if (c != null) shown.add(c as int)
-                }
-            } catch (Throwable ignored) {
-            }
-            for (String hex : ['#ffff00', '#00ff00', '#ff00ff', '#00ffff', '#ff8000', '#ff0000']) {
-                def c = java.awt.Color.decode(hex)
-                float[] hc = java.awt.Color.RGBtoHSB(c.getRed(), c.getGreen(), c.getBlue(), null)
-                boolean clash = shown.any { int rgb ->
-                    def s = new java.awt.Color(rgb)
-                    float[] hs = java.awt.Color.RGBtoHSB(s.getRed(), s.getGreen(), s.getBlue(), null)
-                    if (hs[1] < 0.25f || hs[2] < 0.2f) return false
-                    float d = Math.abs(hs[0] - hc[0])
-                    return Math.min(d, 1f - d) < 0.09f
-                }
-                if (!clash) return hex
-            }
-            return '#ffffff'
         }
 
         // ---------------------------------------------------------------------------
@@ -1618,49 +1641,62 @@ class PhenotypeViewerPanel {
             comboGate.setConverter([toString: { String s -> s == null ? '' : (s == CURRENT_GATE ? tr(CURRENT_GATE) : s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
             def labelGate = new Label()
             labelGate.setWrapText(true)
+            labelGate.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE)
 
             // The classes of the cells in view. A row is [class name, count, percent,
-            // PathClass or null]. Its colour is the class colour in QuPath, so the
-            // outlines drawn here and QuPath's own cells agree; unclassified cells
-            // have no class to carry one, so theirs is kept with this panel's settings.
+            // PathClass or null]. Every class is outlined in the same colour until it
+            // is given its own; those choices are kept with this panel's settings on
+            // the image and leave QuPath's class colours alone.
             def updateHighlightRef = [run: {}]
             def filterChangedRef = [run: {}]
-            state.unclassifiedColour = Color.web(viewSettings['highlight'] ?: pickHighlightColour())
+            def DEFAULT_OUTLINE = Color.web('#ffd700')
+            state.classColours = new HashMap<String, Color>()
+            viewSettings.each { String k, String v ->
+                if (!k.startsWith('colour.')) return
+                try { state.classColours.put(k.substring(7), Color.web(v)) } catch (Exception ignored) { }
+            }
             def packRgb = { Color c ->
                 (((int) Math.round(c.getRed() * 255)) << 16) | (((int) Math.round(c.getGreen() * 255)) << 8) |
                         ((int) Math.round(c.getBlue() * 255))
             }
-            def rowColour = { List row ->
-                def rgb = (row[3] as PathClass)?.getColor()
-                if (rgb == null) return state.unclassifiedColour as Color
-                int v = rgb as int
-                return Color.rgb((v >> 16) & 255, (v >> 8) & 255, v & 255)
-            }
+            // Unclassified cells go under an empty name, whatever the language
+            def colourKey = { List row -> row[3] == null ? '' : row[0] as String }
+            def rowColour = { List row -> (state.classColours.get(colourKey(row)) ?: DEFAULT_OUTLINE) as Color }
             def pickRowColour = { List row, Color c ->
-                def pc = row[3] as PathClass
-                if (pc == null) {
-                    state.unclassifiedColour = c
-                    def map = ImageSettings.load(imageData, VIEW_KEY)
-                    map['highlight'] = String.format('#%06x', packRgb(c))
-                    ImageSettings.save(imageData, VIEW_KEY, map)
+                String key = colourKey(row)
+                def map = ImageSettings.load(imageData, VIEW_KEY)
+                if (packRgb(c) == packRgb(DEFAULT_OUTLINE)) {
+                    state.classColours.remove(key)
+                    map.remove('colour.' + key)
                 } else {
-                    pc.setColor(packRgb(c))
-                    // QuPath keeps drawn cells in a cache; without this they stay the old colour
-                    try { viewer.forceOverlayUpdate() } catch (Throwable ignored) { }
+                    state.classColours.put(key, c)
+                    map['colour.' + key] = String.format('#%06x', packRgb(c))
                 }
+                ImageSettings.save(imageData, VIEW_KEY, map)
                 updateHighlightRef.run.call()
             }
 
             def table = new TableView<List>()
             table.setPrefHeight(220)
             table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY)
+            def classNames = { table.getItems().collect { it[0] as String } }
+            /** Tick or untick one class. Every class ticked is the same as no filter. */
+            def setShown = { String name, boolean on ->
+                def all = classNames()
+                def cur = new LinkedHashSet<String>(state.classFilter == null ? all : (state.classFilter as Set<String>))
+                if (on) cur.add(name) else cur.remove(name)
+                state.classFilter = cur.containsAll(all) ? null : cur
+                state.filterByUser = true
+                filterChangedRef.run.call()
+            }
             def colShown = new TableColumn<List, String>(tr('Shown'))
-            colShown.setCellValueFactory({ cdf ->
-                new ReadOnlyStringWrapper(state.classFilter == null || state.classFilter == cdf.getValue()[0] ? '✓' : '')
+            colShown.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[0] as String) })
+            colShown.setCellFactory({ col ->
+                new ShownCell({ List row -> state.classFilter == null || (state.classFilter as Set).contains(row[0]) },
+                        { List row, boolean on -> setShown(row[0] as String, on) })
             })
             colShown.setMaxWidth(46)
             colShown.setMinWidth(40)
-            colShown.setStyle('-fx-alignment: CENTER;')
             def colColour = new TableColumn<List, String>(tr('Colour'))
             colColour.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[0] as String) })
             colColour.setCellFactory({ col -> new SwatchCell(rowColour, pickRowColour) })
@@ -1679,23 +1715,34 @@ class PhenotypeViewerPanel {
             [colShown, colColour, colClass, colCount, colPct].each { it.setSortable(false) }
             table.getColumns().addAll(colShown, colColour, colClass, colCount, colPct)
             table.setPlaceholder(new Label(tr('No cells in the gate.')))
-            // Double-click a class: outline only its cells. Again: back to every class.
+            // Double-click a class: outline only its cells; again: back to every
+            // class. With Shift or Ctrl held, add it to or take it from those shown.
             table.setRowFactory({ tv ->
                 def row = new TableRow<List>()
                 row.setOnMouseClicked({ e ->
                     if (e.getButton() != MouseButton.PRIMARY || e.getClickCount() != 2 || row.isEmpty())
                         return
                     String name = row.getItem()[0] as String
-                    state.classFilter = state.classFilter == name ? null : name
+                    def cur = state.classFilter as Set<String>
+                    if (e.isShiftDown() || e.isShortcutDown()) {
+                        setShown(name, !(cur == null || cur.contains(name)))
+                        return
+                    }
+                    boolean alone = cur != null && cur.size() == 1 && cur.contains(name)
+                    state.classFilter = alone ? null : new LinkedHashSet<String>([name])
+                    state.filterByUser = true
                     filterChangedRef.run.call()
                 })
                 return row
             })
             def cbAllClasses = new CheckBox(tr('All classes'))
             cbAllClasses.setSelected(true)
-            cbAllClasses.setTooltip(new Tooltip(tr('Outline every class on the image. Double-click a row to outline only that class.')))
-            def tableHint = new Label(tr('Double-click a class to outline only its cells on the image. Click its colour to change it (this is the class colour in QuPath).'))
+            cbAllClasses.setTooltip(new Tooltip(tr('Tick: outline every class on the image. Untick: clear every tick, then tick the classes you want.')))
+            def labelShown = new Label()
+            def tableHint = new Label(tr('Tick the classes to outline. Double-click a row for that class alone (with Shift or Ctrl: add or remove it). Click a colour to change it.'))
             tableHint.setWrapText(true)
+            // Never cut the text short; the table gives up the room instead
+            tableHint.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE)
             tableHint.setStyle('-fx-text-fill: #888;')
 
             def overlay = new GatedCellsOverlay(viewer.getOverlayOptions())
@@ -1715,26 +1762,28 @@ class PhenotypeViewerPanel {
             btnRemoveClass.setTooltip(new Tooltip(tr('Remove the gate name from every cell\'s classification.')))
 
             /**
-             * Outline the cells in view on the image, each in its class colour: the
-             * one class picked in the table, or every class. With no gate drawn and
-             * every cell in scope listed there is nothing to single out, so nothing
-             * is drawn until a class is picked.
+             * Outline the cells in view on the image: the classes ticked in the table,
+             * each in its own colour if it was given one.
              */
             def updateHighlight = {
                 def members = state.members as List<PathObject>
-                String only = state.classFilter
+                def only = state.classFilter as Set<String>
                 String unclassified = tr('Unclassified')
                 List<PathObject> shown
                 if (only != null)
-                    shown = members.findAll { (it.getPathClass()?.toString() ?: unclassified) == only }
+                    shown = only.isEmpty() ? [] : members.findAll { only.contains(it.getPathClass()?.toString() ?: unclassified) }
                 else
-                    shown = state.wholeScope ? [] : members
+                    shown = members
                 state.shown = shown
+                int classCount = table.getItems().size()
+                labelShown.setText(only == null ? tr('On the image: all %s classes (%s cells).', classCount, shown.size())
+                        : tr('On the image: %s of %s classes (%s cells).', only.size(), classCount, shown.size()))
+                def colours = state.classColours as Map<String, Color>
+                int fallback = packRgb(DEFAULT_OUTLINE)
                 def byColour = new LinkedHashMap<Integer, List<PathObject>>()
-                int fallback = packRgb(state.unclassifiedColour as Color)
                 for (PathObject c : shown) {
-                    def rgb = c.getPathClass()?.getColor()
-                    int key = rgb == null ? fallback : ((rgb as int) & 0xFFFFFF)
+                    def own = colours.isEmpty() ? null : colours.get(c.getPathClass()?.toString() ?: '')
+                    int key = own == null ? fallback : packRgb(own)
                     def list = byColour.get(key)
                     if (list == null) {
                         list = new ArrayList<PathObject>()
@@ -1749,29 +1798,23 @@ class PhenotypeViewerPanel {
             updateHighlightRef.run = updateHighlight
             cbHighlight.selectedProperty().addListener({ o, a, b -> updateHighlight() })
 
-            /** The class picked in the table changed: tick box, table marks and image follow. */
+            /** The classes ticked in the table changed: tick boxes and image follow. */
             def filterChanged = {
+                def only = state.classFilter as Set<String>
                 state.syncingAll = true
-                cbAllClasses.setSelected(state.classFilter == null)
+                cbAllClasses.setSelected(only == null)
                 state.syncingAll = false
-                if (state.classFilter != null && !cbHighlight.isSelected())
+                if (only != null && !only.isEmpty() && !cbHighlight.isSelected())
                     cbHighlight.setSelected(true)
                 table.refresh()
                 updateHighlight()
-                if (state.classFilter != null)
-                    labelStatus.setText(tr('On the image: only %s (%s cells). Tick "All classes" to show every class again.',
-                            state.classFilter, (state.shown as List).size()))
             }
             filterChangedRef.run = filterChanged
             cbAllClasses.selectedProperty().addListener({ o, a, b ->
                 if (state.syncingAll) return
-                if (b) {
-                    state.classFilter = null
-                } else {
-                    // Unticked by hand: show the selected class, or the largest one
-                    def row = table.getSelectionModel().getSelectedItem() ?: (table.getItems().isEmpty() ? null : table.getItems()[0])
-                    state.classFilter = row == null ? null : row[0] as String
-                }
+                // Unticked by hand: nothing shown, ready for ticking a few classes
+                state.classFilter = b ? null : new LinkedHashSet<String>()
+                state.filterByUser = true
                 filterChanged()
             })
 
@@ -1822,9 +1865,20 @@ class PhenotypeViewerPanel {
                     [e.key, String.valueOf(e.value),
                      String.format(Locale.ROOT, '%.1f', 100d * e.value / members.size()), classOf.get(e.key)]
                 }
-                // A class picked earlier that is not in view any more: back to every class
-                if (state.classFilter != null && !inGate.containsKey(state.classFilter))
-                    state.classFilter = null
+                // Classes the user picked that have left the view are dropped. With none
+                // of them left, or with no pick at all, the default applies: every class
+                // of a gate or population, and none while the table lists every cell in
+                // scope, where outlining everything would single out nothing.
+                if (state.filterByUser && state.classFilter != null) {
+                    def picked = state.classFilter as Set<String>
+                    def kept = new LinkedHashSet<String>(picked.findAll { inGate.containsKey(it) })
+                    if (kept.isEmpty() && !picked.isEmpty())
+                        state.filterByUser = false
+                    else
+                        state.classFilter = !kept.isEmpty() && kept.size() == inGate.size() ? null : kept
+                }
+                if (!state.filterByUser)
+                    state.classFilter = state.wholeScope ? new LinkedHashSet<String>() : null
                 state.syncingAll = true
                 cbAllClasses.setSelected(state.classFilter == null)
                 state.syncingAll = false
@@ -1882,6 +1936,7 @@ class PhenotypeViewerPanel {
                 if (state.restoring || now == null) return
                 state.active = now == CURRENT_GATE ? null : now
                 state.classFilter = null
+                state.filterByUser = false
                 def g = activeGate()
                 if (g != null && state.active != null) {
                     // The population it was drawn in; one that no longer exists counts as all cells
@@ -1901,6 +1956,7 @@ class PhenotypeViewerPanel {
             btnClear.setOnAction({ e ->
                 state.current = null
                 state.classFilter = null
+                state.filterByUser = false
                 refreshGateCombo(null)
                 refreshActive()
             })
@@ -1911,6 +1967,7 @@ class PhenotypeViewerPanel {
                 if (clearDrawing) {
                     state.current = null
                     state.classFilter = null
+                    state.filterByUser = false
                 }
                 updateAxisControls()
                 saveView()
@@ -2008,6 +2065,7 @@ class PhenotypeViewerPanel {
                         parent: state.showIn)
                 // A new gate starts with every class outlined
                 state.classFilter = null
+                state.filterByUser = false
                 refreshGateCombo(null)
                 refreshActive()
             })
@@ -2159,7 +2217,7 @@ class PhenotypeViewerPanel {
             compositionBar.setAlignment(Pos.CENTER_LEFT)
             def side = new VBox(8,
                     new Label(tr('Gate')), comboGate, toolBox, labelGate,
-                    compositionBar, table, tableHint,
+                    compositionBar, table, labelShown, tableHint,
                     btnSelect, btnSave, btnDelete,
                     new Separator(), btnAddClass, btnRemoveClass,
                     new Separator(), btnExport)
