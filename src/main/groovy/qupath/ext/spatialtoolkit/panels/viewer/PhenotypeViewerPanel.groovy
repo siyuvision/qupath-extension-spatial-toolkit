@@ -4,8 +4,11 @@ package qupath.ext.spatialtoolkit.panels.viewer
  * Phenotype Viewer for QuPath
  *
  * A flow-cytometry style look at classified cells: one marker against another
- * (or UMAP from Spatial Figures), coloured by phenotype. Draw a gate with the
- * lasso or a rectangle and the gated cells are outlined on the image.
+ * (or UMAP from Spatial Figures). Plot every cell, the cells positive or
+ * negative for one marker, or the cells of a saved gate; draw a gate with the
+ * lasso or a rectangle and its cells are outlined on the image in their class
+ * colours. The table lists the classes of the cells in view; double-click one
+ * to outline only that class.
  *
  * A gate is only a picture until it is saved. "Save gate" writes it into the
  * data QuPath itself counts and exports:
@@ -30,9 +33,12 @@ import javafx.scene.control.Button
 import javafx.scene.control.CheckBox
 import javafx.scene.control.ColorPicker
 import javafx.scene.control.ComboBox
+import javafx.scene.control.ContentDisplay
 import javafx.scene.control.Label
 import javafx.scene.control.Separator
+import javafx.scene.control.TableCell
 import javafx.scene.control.TableColumn
+import javafx.scene.control.TableRow
 import javafx.scene.control.TableView
 import javafx.scene.control.ToggleButton
 import javafx.scene.control.ToggleGroup
@@ -40,13 +46,11 @@ import javafx.scene.control.Tooltip
 import javafx.scene.image.PixelFormat
 import javafx.scene.image.WritableImage
 import javafx.scene.input.MouseButton
-import javafx.scene.layout.FlowPane
 import javafx.scene.layout.HBox
 import javafx.scene.layout.Pane
 import javafx.scene.layout.Priority
 import javafx.scene.layout.VBox
 import javafx.scene.paint.Color
-import javafx.scene.shape.Rectangle
 import javafx.stage.FileChooser
 import javafx.stage.Stage
 import java.awt.BasicStroke
@@ -137,8 +141,6 @@ class Zh {
         'Open an image before running this script.': '请先打开一张图像，再运行此脚本。',
         'No cells found. Segment cells first.': '未找到细胞。请先做细胞分割。',
         'The cells carry no marker intensities.\n\nMeasure intensities when segmenting (InstanSeg / Cellpose Bridge),\nor run Spatial Figures → Cluster with UMAP to plot UMAP instead.': '细胞上没有 marker 强度测量值。\n\n请在分割时测量强度（InstanSeg / Cellpose 桥接），\n或在空间作图中运行聚类并勾选 UMAP，改为绘制 UMAP。',
-        'cluster #%s': '聚类 #%s',
-        'cluster %s': '聚类 %s',
         'Enter a name.': '请输入名称。',
         'A gate name cannot contain ":" or control characters.': '门名称不能包含 ":" 或控制字符。',
         '\'%s\' is reserved.': '“%s”是保留名称。',
@@ -155,19 +157,14 @@ class Zh {
         'Markers': 'marker 强度',
         'UMAP': 'UMAP',
         'Log scale': '对数坐标',
-        'Classification': '分类',
-        'Cluster': '聚类',
-        'None': '无',
         'Reset zoom': '重置缩放',
         '  (log scale)': '  （对数坐标）',
         'UMAP: run Spatial figures → Cluster with UMAP and "Write cluster and UMAP to measurements" ticked.': 'UMAP：请在空间作图中运行聚类，并勾选 UMAP 和“将聚类和 UMAP 写入测量值”。',
         'Plot:': '绘图：',
-        'Colour by:': '着色依据：',
         'Choose markers to plot.': '请选择要绘制的 marker。',
-        'no cluster': '无聚类',
         'Unclassified': '未分类',
-        '… %s more': '… 另有 %s 项',
         '%s cells plotted': '已绘制 %s 个细胞',
+        '%s: %s cells plotted': '%s：已绘制 %s 个细胞',
         ', %s left out for a missing value': '，%s 个因缺少数值未纳入',
         '. Showing a sample of about %s; gates always count every cell.': '。仅显示约 %s 个的抽样；门始终统计全部细胞。',
         '.': '。',
@@ -177,17 +174,31 @@ class Zh {
         'Class': '分类',
         'In gate': '门内',
         '%s of gate': '占门内 %s',
+        'Cells': '细胞数',
+        '%s of listed cells': '占所列细胞 %s',
+        'Shown': '图上',
+        'Colour': '颜色',
+        'All classes': '全选',
+        'Outline every class on the image. Double-click a row to outline only that class.': '在图像上勾出全部分类。双击某一行则只勾出这一类。',
+        'Double-click a class to outline only its cells on the image. Click its colour to change it (this is the class colour in QuPath).':
+                '双击某个分类，图像上只勾出这一类细胞。点颜色块可改颜色（改的就是 QuPath 里这个分类的颜色）。',
+        'On the image: only %s (%s cells). Tick "All classes" to show every class again.': '图上只显示 %s（%s 个细胞）。勾选“全选”恢复显示全部分类。',
         'All cells in scope': '范围内全部细胞',
         'Cells:': '细胞：',
-        'Plot all cells in scope, or only the cells of a saved gate. A gate drawn while a gate is shown is nested in it.':
-                '画范围内的全部细胞，或只画某个已保存门里的细胞。在显示某个门时画的新门，会嵌套在这个门之下。',
+        'Plot all cells in scope, the cells positive or negative for one marker (Phenotype Caller threshold), or the cells of a saved gate. A gate drawn while a population is shown is nested in it.':
+                '画范围内的全部细胞、某个 marker 阳性或阴性的细胞（按表型判定的阈值），或某个已保存门里的细胞。在显示某一群细胞时画的新门，会嵌套在这一群之下。',
+        'Cells above this marker\'s threshold': '高于这个 marker 阈值的细胞（阳性）',
+        'Cells not above this marker\'s threshold': '不高于这个 marker 阈值的细胞（阴性）',
         'Gate %s: %s cells plotted': '门 %s：已绘制 %s 个细胞',
+        'No gate drawn: the table lists all %s cells in scope. Left-drag on the plot to draw a gate.':
+                '还没有画门：表格列出范围内全部 %s 个细胞。在图上按住左键拖动即可画门。',
+        'No gate drawn: the table lists the %s cells of %s (%.1f%% of the cells in scope). Left-drag on the plot to gate inside them.':
+                '还没有画门：表格列出 %s 个细胞，即 %s 的全部细胞（占范围内细胞的 %.1f%%）。在图上按住左键拖动，可在其中再画门。',
         '%s: in %s (%s cells), %s are inside (%.1f%%); %.1f%% of all cells in scope':
                 '%s：在 %s（%s 个细胞）中有 %s 个在门内（%.1f%%）；占范围内全部细胞的 %.1f%%',
         'Gate \'%s\' has nested gates (%s). Delete those first.': '门“%s”下还有嵌套的门（%s），请先删除它们。',
         'No cells in the gate.': '门内没有细胞。',
         'Show on image': '在图像上显示',
-        'Outline colour of gated cells on the image': '门内细胞在图像上的轮廓颜色',
         'Select in QuPath': '在 QuPath 中选中',
         'Save gate…': '保存门…',
         'Delete gate': '删除门',
@@ -197,7 +208,6 @@ class Zh {
         'Write "Gate: <name>" on every cell in scope (1 inside, 0 outside) and the count and %s on each annotation in scope.': '在范围内每个细胞上写入 "Gate: <name>"（门内为 1，门外为 0），并在范围内每个标注上写入计数和 %s。',
         'Add the gate name to the classification of the gated cells, so the other tools can pick them as a phenotype.': '把门名称加入门内细胞的分类，其他工具即可把它们当作一种表型选用。',
         'Remove the gate name from every cell\'s classification.': '从所有细胞的分类中移除该门名称。',
-        'No gate. Left-drag on the plot to draw one.': '还没有门。在图上按住左键拖动即可画一个。',
         'Current drawing': '当前绘制',
         '%s: %d of %d cells (%.1f%%)': '%s：%d / %d 个细胞（%.1f%%）',
         '\nDrawn on %s vs %s%s.': '\n绘制坐标：%s vs %s%s。',
@@ -529,9 +539,10 @@ class ScatterMath {
 
 class GatedCellsOverlay extends AbstractOverlay {
 
-    List<PathObject> cells = []
-    java.awt.Color color = new java.awt.Color(255, 255, 0)
-    double lineWidth = 1.5
+    /** The cells to outline, grouped by colour: [java.awt.Color, List of cells] pairs. */
+    List<List> groups = []
+    // Wider than QuPath's own cell outlines, which can be the same colour
+    double lineWidth = 2.5
 
     GatedCellsOverlay(OverlayOptions options) {
         super(options)
@@ -541,7 +552,7 @@ class GatedCellsOverlay extends AbstractOverlay {
     @Override
     void paintOverlay(Graphics2D g, ImageRegion region, double downsample,
                       ImageData<BufferedImage> imageData, boolean paintCompletely) {
-        def list = cells
+        def list = groups
         if (list == null || list.isEmpty())
             return
         double stroke = Math.max(lineWidth * downsample, downsample * 0.5)
@@ -561,25 +572,88 @@ class GatedCellsOverlay extends AbstractOverlay {
         try {
             g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             setAlphaComposite(g2d)
-            g2d.setColor(color)
-            g2d.setStroke(new BasicStroke((float) stroke))
-            for (PathObject cell : list) {
-                def roi = cell.getROI()
-                if (roi == null) continue
-                if (roi.getBoundsX() > x1 || roi.getBoundsX() + roi.getBoundsWidth() < x0) continue
-                if (roi.getBoundsY() > y1 || roi.getBoundsY() + roi.getBoundsHeight() < y0) continue
-                if (dots) {
-                    dot.setFrame(roi.getCentroidX() - r, roi.getCentroidY() - r, 2 * r, 2 * r)
-                    g2d.fill(dot)
-                } else {
-                    def shape = roi.getShape()
-                    if (shape != null)
-                        g2d.draw(shape)
+            // Class colours can be dark, and a dark line is lost on a fluorescence
+            // image. A white line under every outline first, then the colours.
+            def halo = new java.awt.Color(255, 255, 255, 230)
+            for (int pass = 0; pass < 2; pass++) {
+                boolean under = pass == 0
+                g2d.setStroke(new BasicStroke((float) (under ? stroke * 1.9 : stroke)))
+                double rr = under ? r * 1.35 : r
+                for (List group : list) {
+                    g2d.setColor(under ? halo : (java.awt.Color) group[0])
+                    for (PathObject cell : (List<PathObject>) group[1]) {
+                        def roi = cell.getROI()
+                        if (roi == null) continue
+                        if (roi.getBoundsX() > x1 || roi.getBoundsX() + roi.getBoundsWidth() < x0) continue
+                        if (roi.getBoundsY() > y1 || roi.getBoundsY() + roi.getBoundsHeight() < y0) continue
+                        if (dots) {
+                            dot.setFrame(roi.getCentroidX() - rr, roi.getCentroidY() - rr, 2 * rr, 2 * rr)
+                            g2d.fill(dot)
+                        } else {
+                            def shape = roi.getShape()
+                            if (shape != null)
+                                g2d.draw(shape)
+                        }
+                    }
                 }
             }
         } finally {
             g2d.dispose()
         }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// The colour column of the class table: a swatch that opens a colour picker.
+// ---------------------------------------------------------------------------
+
+class SwatchCell extends TableCell<List, String> {
+
+    private final ColorPicker picker = new ColorPicker()
+    private final Closure colourOf
+    private final Closure onPick
+    private boolean updating = false
+
+    /** colourOf(row) gives the row's colour; onPick(row, colour) is called when the user picks another. */
+    SwatchCell(Closure colourOf, Closure onPick) {
+        this.colourOf = colourOf
+        this.onPick = onPick
+        picker.getStyleClass().add('button')
+        picker.setStyle('-fx-color-label-visible: false; -fx-padding: 0 2 0 2;')
+        picker.valueProperty().addListener({ o, was, now ->
+            if (updating || now == null)
+                return
+            List row = currentRow()
+            if (row != null)
+                this.onPick.call(row, now)
+        } as javafx.beans.value.ChangeListener)
+        setContentDisplay(ContentDisplay.GRAPHIC_ONLY)
+    }
+
+    private List currentRow() {
+        def tv = getTableView()
+        int i = getIndex()
+        if (tv == null || i < 0 || i >= tv.getItems().size())
+            return null
+        return (List) tv.getItems().get(i)
+    }
+
+    @Override
+    protected void updateItem(String item, boolean empty) {
+        super.updateItem(item, empty)
+        List row = currentRow()
+        if (empty || row == null) {
+            setGraphic(null)
+            return
+        }
+        updating = true
+        try {
+            picker.setValue((Color) colourOf.call(row))
+        } finally {
+            updating = false
+        }
+        setGraphic(picker)
     }
 }
 
@@ -594,8 +668,6 @@ class PhenotypeViewerPanel {
     private static final GATE_PREFIX = 'Gate: '
     private static final UMAP_X = 'SpatialFigures: UMAP 1'
     private static final UMAP_Y = 'SpatialFigures: UMAP 2'
-    private static final CLUSTER_MEAS = 'SpatialFigures: cluster'
-    private static final CLUSTER_LEGEND_KEY = 'spatialtoolkit.cluster.legend.v1'
     private static final CURRENT_GATE = 'Current drawing'
     private static final ALL_CELLS = 'All cells in scope'
     private static final MODE_MARKERS = 'Markers'
@@ -674,23 +746,12 @@ class PhenotypeViewerPanel {
             markers.put(m, [channel: ch, measurement: meas, threshold: thr])
         }
         boolean hasUmap = allMeasurements.contains(UMAP_X) && allMeasurements.contains(UMAP_Y)
-        boolean hasCluster = allMeasurements.contains(CLUSTER_MEAS)
         if (markers.isEmpty() && !hasUmap) {
             Dialogs.showErrorMessage(tr(PANEL_TITLE),
                     tr('The cells carry no marker intensities.\n\nMeasure intensities when segmenting (InstanSeg / Cellpose Bridge),\nor run Spatial Figures → Cluster with UMAP to plot UMAP instead.'))
             return
         }
         boolean defaultLog = phenoSettings['logScale'] != null ? Boolean.parseBoolean(phenoSettings['logScale']) : true
-
-        // The measurement holds an ordinal (1..n); Spatial Figures stores which label
-        // each ordinal stands for. Show that label, so "cluster 3" here is cluster 3
-        // in its heatmap and cluster_summary.csv.
-        def clusterLabels = ImageSettings.load(imageData, CLUSTER_LEGEND_KEY)
-        def clusterName = { int k ->
-            def lab = clusterLabels[String.valueOf(k)]
-            if (lab == null) return tr('cluster #%s', k)
-            return lab ==~ /\d+/ ? tr('cluster %s', lab) : lab
-        }
 
         def state = [
                 scopeAnns  : [],
@@ -703,8 +764,11 @@ class PhenotypeViewerPanel {
                 current    : null,     // the gate being drawn, not saved
                 gates      : new LinkedHashMap<String, CellGate>(),
                 active     : null,
-                showIn     : null,     // saved gate whose cells are plotted (nested gating), or null for all     // saved gate shown, or null for the current drawing
-                members    : [],
+                showIn     : null,     // the population plotted: a saved gate's name, a marker population key, or null for all
+                members    : [],       // cells of the active gate, or of the whole population when none is drawn
+                wholeScope : true,     // members is simply every cell in scope
+                classFilter: null,     // the one class outlined on the image, or null for all
+                shown      : [],       // the cells outlined on the image
                 drawing    : null,
                 panLast    : null,
                 restoring  : false,
@@ -795,6 +859,54 @@ class PhenotypeViewerPanel {
             return res
         }
 
+        // ---------------------------------------------------------------------------
+        // Marker populations: the cells above (or not above) one marker's Phenotype
+        // Caller threshold. They need no drawing, so they are not saved gates; a key
+        // such as "M:+:CD8" stands for one wherever a gate name would. It cannot clash
+        // with a gate name, because those may not contain ":".
+        // ---------------------------------------------------------------------------
+
+        def popKey = { String marker, boolean positive -> 'M:' + (positive ? '+' : '-') + ':' + marker }
+
+        /** [marker, positive, measurement, threshold] for a usable population key, else null. */
+        def markerPop = { String key ->
+            if (key == null || key.length() < 5 || !key.startsWith('M:') || key.substring(3, 4) != ':')
+                return null
+            String m = key.substring(4)
+            def info = markers[m]
+            if (info == null || Double.isNaN(info.threshold as double))
+                return null
+            return [marker: m, positive: key.substring(2, 3) == '+', measurement: info.measurement, threshold: info.threshold]
+        }
+
+        def popLabel = { String key ->
+            def mp = markerPop(key)
+            return mp == null ? key : (mp.marker as String) + (mp.positive ? '+' : '-')
+        }
+
+        /**
+         * Cells of the scope in a marker population, by the caller's own rule
+         * "value > threshold". A cell without a value is in neither population.
+         */
+        def markerCells = { String key ->
+            def mp = markerPop(key)
+            if (mp == null) return null
+            def cacheKey = 'pop\u001F' + key
+            def hit = state.axisCache[cacheKey]
+            if (hit != null) return hit
+            String meas = mp.measurement
+            double thr = mp.threshold as double
+            boolean positive = mp.positive
+            def out = new LinkedHashSet<PathObject>()
+            for (PathObject c : state.scopeCells as List<PathObject>) {
+                double v = c.getMeasurementList().getOrDefault(meas, Double.NaN)
+                if (Double.isNaN(v)) continue
+                if ((v > thr) == positive) out.add(c)
+            }
+            state.axisCache[cacheKey] = out
+            return out
+        }
+
         /** The gates from the top level down to g. Stops at a missing parent or a loop. */
         def gateChain = { CellGate g ->
             def chain = []
@@ -813,14 +925,16 @@ class PhenotypeViewerPanel {
         /**
          * Cells of the scope inside a gate, each level judged on the axes it was drawn
          * on. A nested gate keeps only the cells that are also inside every gate above
-         * it. universe: the cells the gate was judged against (the parent's cells, or
-         * the whole scope), with values on its axes. parentCount: the parent's cells.
+         * it, and the top gate may itself sit in a marker population. universe: the
+         * cells the gate was judged against (the parent's cells, or the whole scope),
+         * with values on its axes. parentCount: the parent's cells.
          */
         def membersOf = { CellGate g ->
             if (g == null)
                 return [members: [], universe: 0, mask: null, data: null, parent: null, parentCount: 0]
             def chain = gateChain(g)
-            Set<PathObject> allowed = null
+            String topParent = (chain[0] as CellGate).parent
+            Set<PathObject> allowed = markerCells(topParent) as Set<PathObject>
             for (int k = 0; k < chain.size() - 1; k++) {
                 CellGate level = chain[k]
                 def ld = axisData(level.xMeas, level.yMeas, level.log)
@@ -847,13 +961,22 @@ class PhenotypeViewerPanel {
                 if (mask[i]) out.add(c)
             }
             return [members: out, universe: universe, mask: mask, data: d,
-                    parent: chain.size() > 1 ? chain[chain.size() - 2].name : null,
+                    parent: chain.size() > 1 ? chain[chain.size() - 2].name : (allowed != null ? topParent : null),
                     parentCount: allowed == null ? 0 : allowed.size(), parentCells: allowed]
         }
 
         /** Saved gates whose parent is the named gate. */
         def childrenOf = { String name ->
             state.gates.values().findAll { it.parent == name }*.name
+        }
+
+        /** The cells of a population (marker population or saved gate), or null for every cell in scope. */
+        def populationCells = { String key ->
+            if (key == null) return null
+            def viaMarker = markerCells(key)
+            if (viaMarker != null) return viaMarker as Set<PathObject>
+            def g = state.gates[key]
+            return g == null ? null : new LinkedHashSet<PathObject>(membersOf(g).members as List<PathObject>)
         }
 
         def activeGate = {
@@ -880,6 +1003,9 @@ class PhenotypeViewerPanel {
             // The translated label too: the gate list shows it for the current drawing
             if (name.equalsIgnoreCase(CURRENT_GATE) || name.equalsIgnoreCase(tr(CURRENT_GATE)))
                 return tr('\'%s\' is reserved.', tr(CURRENT_GATE))
+            // "CD8+" and "CD8-" are how the marker populations are listed
+            if (markers.keySet().any { name.equalsIgnoreCase(it + '+') || name.equalsIgnoreCase(it + '-') })
+                return tr('\'%s\' is reserved.', name)
             if (markers.keySet().any { it.equalsIgnoreCase(name) } || channels.any { it?.equalsIgnoreCase(name) })
                 return tr('\'%s\' is a marker. Pick a name that is not a marker or channel.', name)
             if (!state.gates.containsKey(name) && classComponents().contains(name))
@@ -1073,31 +1199,62 @@ class PhenotypeViewerPanel {
             def comboX = new ComboBox<String>(FXCollections.observableArrayList(markers.keySet() as List))
             def comboY = new ComboBox<String>(FXCollections.observableArrayList(markers.keySet() as List))
             def cbLog = new CheckBox(tr('Log scale'))
-            def comboColour = new ComboBox<String>()
-            comboColour.getItems().add('Classification')
-            if (hasCluster) comboColour.getItems().add('Cluster')
-            comboColour.getItems().add('None')
             // Items stay English (compared and saved); only what is shown is translated
             comboMode.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
-            comboColour.setConverter([toString: { String s -> s == null ? '' : tr(s) }, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
             def btnResetView = new Button(tr('Reset zoom'))
 
-            // Which cells the plot shows: every cell in scope, or one saved gate's
-            // cells. Gates drawn while a gate is shown are nested in it.
+            // Which cells the plot shows: every cell in scope, the cells positive or
+            // negative for one marker, or one saved gate's cells. Gates drawn while a
+            // population is shown are nested in it.
             def comboShowIn = new ComboBox<String>()
-            comboShowIn.setTooltip(new Tooltip(tr('Plot all cells in scope, or only the cells of a saved gate. A gate drawn while a gate is shown is nested in it.')))
+            comboShowIn.setTooltip(new Tooltip(tr('Plot all cells in scope, the cells positive or negative for one marker (Phenotype Caller threshold), or the cells of a saved gate. A gate drawn while a population is shown is nested in it.')))
+            // Positive or negative, for the marker population in the list
+            def signGroup = new ToggleGroup()
+            def tbPositive = new ToggleButton('+')
+            def tbNegative = new ToggleButton('−')
+            tbPositive.setToggleGroup(signGroup)
+            tbNegative.setToggleGroup(signGroup)
+            tbPositive.setTooltip(new Tooltip(tr('Cells above this marker\'s threshold')))
+            tbNegative.setTooltip(new Tooltip(tr('Cells not above this marker\'s threshold')))
+            signGroup.selectedToggleProperty().addListener({ o, was, now -> if (now == null) was.setSelected(true) })
+            def signBox = new HBox(0, tbPositive, tbNegative)
             def gatePath = { String name ->
+                if (markerPop(name) != null) return popLabel(name)
                 def g = state.gates[name]
-                return g == null ? name : (gateChain(g)*.name).join(' › ')
+                if (g == null) return name
+                def chain = gateChain(g)
+                def names = new ArrayList<String>(chain*.name)
+                String topParent = (chain[0] as CellGate).parent
+                if (markerPop(topParent) != null) names.add(0, popLabel(topParent))
+                return names.join(' › ')
             }
             comboShowIn.setConverter([toString: { String s -> s == null ? '' : (s == ALL_CELLS ? tr(ALL_CELLS) : gatePath(s)) },
                                       fromString: { String s -> s }] as javafx.util.StringConverter<String>)
+            // The + / − pair is only there while a marker population is on screen
+            def syncSign = {
+                boolean was = state.restoring
+                state.restoring = true
+                def now = markerPop(state.showIn)
+                signBox.setVisible(now != null)
+                signBox.setManaged(now != null)
+                if (now != null)
+                    (now.positive ? tbPositive : tbNegative).setSelected(true)
+                state.restoring = was
+            }
             def refreshShowIn = {
                 boolean was = state.restoring
                 state.restoring = true
-                comboShowIn.getItems().setAll([ALL_CELLS] + (state.gates.keySet() as List))
-                comboShowIn.setValue(state.showIn != null && state.gates.containsKey(state.showIn) ? state.showIn : ALL_CELLS)
+                // One entry per marker with a threshold; it reads CD8- instead of CD8+
+                // while the negative side is the one on screen
+                def cur = markerPop(state.showIn)
+                def pops = markers.findAll { k, v -> !Double.isNaN(v.threshold as double) }.keySet().collect { String m ->
+                    popKey(m, !(cur != null && cur.marker == m && !cur.positive))
+                }
+                def items = [ALL_CELLS] + pops + (state.gates.keySet() as List)
+                comboShowIn.getItems().setAll(items)
+                comboShowIn.setValue(state.showIn != null && items.contains(state.showIn) ? state.showIn : ALL_CELLS)
                 state.showIn = comboShowIn.getValue() == ALL_CELLS ? null : comboShowIn.getValue()
+                syncSign()
                 state.restoring = was
             }
             state.showIn = viewSettings['showIn'] ?: null
@@ -1114,15 +1271,13 @@ class PhenotypeViewerPanel {
                 comboY.setValue(pick(viewSettings['y'], markerNames.size() > 1 ? markerNames[1] : markerNames[0], markerNames))
             }
             cbLog.setSelected(viewSettings['log'] != null ? Boolean.parseBoolean(viewSettings['log']) : defaultLog)
-            comboColour.setValue(pick(viewSettings['colour'], 'Classification', comboColour.getItems()))
             state.restoring = false
 
             def saveView = {
                 if (state.restoring) return
                 def map = ImageSettings.load(imageData, VIEW_KEY)
                 map.putAll([mode: comboMode.getValue() ?: '', x: comboX.getValue() ?: '', y: comboY.getValue() ?: '',
-                            log: String.valueOf(cbLog.isSelected()), colour: comboColour.getValue() ?: '',
-                            showIn: state.showIn ?: ''])
+                            log: String.valueOf(cbLog.isSelected()), showIn: state.showIn ?: ''])
                 ImageSettings.save(imageData, VIEW_KEY, map)
             }
 
@@ -1149,8 +1304,8 @@ class PhenotypeViewerPanel {
             }
             updateAxisControls()
 
-            def axisBar = new HBox(8, new Label(tr('Cells:')), comboShowIn, new Label(tr('Plot:')), comboMode, new Label('X:'), comboX, new Label('Y:'), comboY,
-                    cbLog, new Label(tr('Colour by:')), comboColour, btnResetView)
+            def axisBar = new HBox(8, new Label(tr('Cells:')), comboShowIn, signBox, new Label(tr('Plot:')), comboMode, new Label('X:'), comboX, new Label('Y:'), comboY,
+                    cbLog, btnResetView)
             axisBar.setAlignment(Pos.CENTER_LEFT)
 
             // ---- plot -------------------------------------------------------------
@@ -1177,61 +1332,10 @@ class PhenotypeViewerPanel {
                 sx >= padL && sx <= padL + plotW() && sy >= padT && sy <= padT + plotH()
             }
 
-            def CLUSTER_COLOURS = [0xe41a1c, 0x377eb8, 0x4daf4a, 0x984ea3, 0xff7f00, 0xa6a600,
-                                   0xa65628, 0xf781bf, 0x666666, 0x1b9e77, 0x7570b3, 0xe7298a]
             def GATE_COLOURS = ['#d62728', '#1f77b4', '#2ca02c', '#9467bd', '#ff7f0e', '#8c564b', '#e377c2']
-            def toFx = { int rgb -> Color.rgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) }
-
-            def legendPane = new FlowPane(12, 4)
-            def colourOf = { PathObject c, String mode ->
-                if (mode == 'Cluster') {
-                    double k = c.getMeasurementList().getOrDefault(CLUSTER_MEAS, Double.NaN)
-                    return Double.isNaN(k) ? 0xb0b0b0 : CLUSTER_COLOURS[((int) k) % CLUSTER_COLOURS.size()]
-                }
-                if (mode == 'None')
-                    return 0x3f6fb5
-                def pc = c.getPathClass()
-                def rgb = pc?.getColor()
-                return rgb == null ? 0x9a9a9a : (rgb as int) & 0xFFFFFF
-            }
-
-            def recolour = {
-                def p = state.plot
-                if (p == null) return
-                String mode = comboColour.getValue()
-                def objs = p.data.objs as List<PathObject>
-                int[] col = new int[objs.size()]
-                def counts = new LinkedHashMap<String, Integer>()
-                def colours = new HashMap<String, Integer>()
-                for (int i = 0; i < col.length; i++) {
-                    def c = objs[i]
-                    col[i] = colourOf(c, mode) as int
-                    String key
-                    if (mode == 'Cluster') {
-                        double k = c.getMeasurementList().getOrDefault(CLUSTER_MEAS, Double.NaN)
-                        key = Double.isNaN(k) ? tr('no cluster') : clusterName((int) k)
-                    } else if (mode == 'None') {
-                        key = null
-                    } else {
-                        key = c.getPathClass()?.toString() ?: tr('Unclassified')
-                    }
-                    if (key != null) {
-                        counts.put(key, (counts.get(key) ?: 0) + 1)
-                        colours.put(key, col[i])
-                    }
-                }
-                p.col = col
-                legendPane.getChildren().clear()
-                counts.entrySet().sort { -it.value }.take(16).each { e ->
-                    def sw = new Rectangle(10, 10, toFx(colours.get(e.key) as int))
-                    def lab = new Label("${e.key} (${e.value})")
-                    def box = new HBox(4, sw, lab)
-                    box.setAlignment(Pos.CENTER_LEFT)
-                    legendPane.getChildren().add(box)
-                }
-                if (counts.size() > 16)
-                    legendPane.getChildren().add(new Label(tr('… %s more', counts.size() - 16)))
-            }
+            // Every point the same colour: the classes are read from the table and
+            // the image, not from dozens of shades on the plot
+            int POINT_COLOUR = 0x3f6fb5
 
             def rebuildPlot = {
                 def ax = currentAxes()
@@ -1240,11 +1344,10 @@ class PhenotypeViewerPanel {
                     return
                 }
                 def d = axisData(ax.x, ax.y, ax.log)
-                // Nested gating: keep only the cells of the gate being shown
-                def shownGate = state.showIn ? state.gates[state.showIn] : null
+                // Keep only the cells of the population being shown
+                def keep = populationCells(state.showIn) as Set<PathObject>
                 int shownTotal = 0
-                if (shownGate != null) {
-                    def keep = new HashSet<PathObject>(membersOf(shownGate).members as List<PathObject>)
+                if (keep != null) {
                     shownTotal = keep.size()
                     int dn = d.n as int
                     double[] frx = new double[dn]
@@ -1270,7 +1373,7 @@ class PhenotypeViewerPanel {
                 int n = d.n as int
                 int[] order = new int[n]
                 for (int i = 0; i < n; i++) order[i] = i
-                // Shuffle once so no class is always painted on top of another
+                // Shuffle once, so that drawing every k-th point of a huge plot is a fair sample
                 def rnd = new Random(42)
                 for (int i = n - 1; i > 0; i--) {
                     int j = rnd.nextInt(i + 1)
@@ -1309,10 +1412,14 @@ class PhenotypeViewerPanel {
                         else nn++
                     }
                 }
-                state.plot = [axes: ax, data: d, col: null, order: order, tX: tX, tY: tY, quad: [pp, pn, np, nn]]
-                recolour()
+                int[] col = new int[n]
+                Arrays.fill(col, POINT_COLOUR)
+                state.plot = [axes: ax, data: d, col: col, order: order, tX: tX, tY: tY, quad: [pp, pn, np, nn]]
                 int drawn = Math.min(n, MAX_DRAWN)
-                labelStatus.setText((shownGate != null ? tr('Gate %s: %s cells plotted', gatePath(state.showIn), n) : tr('%s cells plotted', n)) +
+                String plotted = keep == null ? tr('%s cells plotted', n)
+                        : markerPop(state.showIn) != null ? tr('%s: %s cells plotted', gatePath(state.showIn), n)
+                        : tr('Gate %s: %s cells plotted', gatePath(state.showIn), n)
+                labelStatus.setText(plotted +
                         (d.excluded > 0 ? tr(', %s left out for a missing value', d.excluded) : '') +
                         (n > MAX_DRAWN ? tr('. Showing a sample of about %s; gates always count every cell.', drawn) : tr('.')))
             }
@@ -1512,24 +1619,89 @@ class PhenotypeViewerPanel {
             def labelGate = new Label()
             labelGate.setWrapText(true)
 
+            // The classes of the cells in view. A row is [class name, count, percent,
+            // PathClass or null]. Its colour is the class colour in QuPath, so the
+            // outlines drawn here and QuPath's own cells agree; unclassified cells
+            // have no class to carry one, so theirs is kept with this panel's settings.
+            def updateHighlightRef = [run: {}]
+            def filterChangedRef = [run: {}]
+            state.unclassifiedColour = Color.web(viewSettings['highlight'] ?: pickHighlightColour())
+            def packRgb = { Color c ->
+                (((int) Math.round(c.getRed() * 255)) << 16) | (((int) Math.round(c.getGreen() * 255)) << 8) |
+                        ((int) Math.round(c.getBlue() * 255))
+            }
+            def rowColour = { List row ->
+                def rgb = (row[3] as PathClass)?.getColor()
+                if (rgb == null) return state.unclassifiedColour as Color
+                int v = rgb as int
+                return Color.rgb((v >> 16) & 255, (v >> 8) & 255, v & 255)
+            }
+            def pickRowColour = { List row, Color c ->
+                def pc = row[3] as PathClass
+                if (pc == null) {
+                    state.unclassifiedColour = c
+                    def map = ImageSettings.load(imageData, VIEW_KEY)
+                    map['highlight'] = String.format('#%06x', packRgb(c))
+                    ImageSettings.save(imageData, VIEW_KEY, map)
+                } else {
+                    pc.setColor(packRgb(c))
+                    // QuPath keeps drawn cells in a cache; without this they stay the old colour
+                    try { viewer.forceOverlayUpdate() } catch (Throwable ignored) { }
+                }
+                updateHighlightRef.run.call()
+            }
+
             def table = new TableView<List>()
             table.setPrefHeight(220)
             table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY)
+            def colShown = new TableColumn<List, String>(tr('Shown'))
+            colShown.setCellValueFactory({ cdf ->
+                new ReadOnlyStringWrapper(state.classFilter == null || state.classFilter == cdf.getValue()[0] ? '✓' : '')
+            })
+            colShown.setMaxWidth(46)
+            colShown.setMinWidth(40)
+            colShown.setStyle('-fx-alignment: CENTER;')
+            def colColour = new TableColumn<List, String>(tr('Colour'))
+            colColour.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[0] as String) })
+            colColour.setCellFactory({ col -> new SwatchCell(rowColour, pickRowColour) })
+            colColour.setMaxWidth(56)
+            colColour.setMinWidth(50)
+            def colClass = new TableColumn<List, String>(tr('Class'))
+            colClass.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[0] as String) })
+            def colCount = new TableColumn<List, String>(tr('In gate'))
+            colCount.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[1] as String) })
+            colCount.setMaxWidth(80)
             // '%s' filled with a percent sign: a bare "% o" would read as a format specifier
-            [tr('Class'), tr('In gate'), tr('%s of gate', '%')].eachWithIndex { String title, int idx ->
-                def col = new TableColumn<List, String>(title)
-                col.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[idx] as String) })
-                col.setSortable(false)
-                table.getColumns().add(col)
-            }
+            def colPct = new TableColumn<List, String>(tr('%s of gate', '%'))
+            colPct.setCellValueFactory({ cdf -> new ReadOnlyStringWrapper(cdf.getValue()[2] as String) })
+            colPct.setMaxWidth(120)
+            colPct.setMinWidth(70)
+            [colShown, colColour, colClass, colCount, colPct].each { it.setSortable(false) }
+            table.getColumns().addAll(colShown, colColour, colClass, colCount, colPct)
             table.setPlaceholder(new Label(tr('No cells in the gate.')))
+            // Double-click a class: outline only its cells. Again: back to every class.
+            table.setRowFactory({ tv ->
+                def row = new TableRow<List>()
+                row.setOnMouseClicked({ e ->
+                    if (e.getButton() != MouseButton.PRIMARY || e.getClickCount() != 2 || row.isEmpty())
+                        return
+                    String name = row.getItem()[0] as String
+                    state.classFilter = state.classFilter == name ? null : name
+                    filterChangedRef.run.call()
+                })
+                return row
+            })
+            def cbAllClasses = new CheckBox(tr('All classes'))
+            cbAllClasses.setSelected(true)
+            cbAllClasses.setTooltip(new Tooltip(tr('Outline every class on the image. Double-click a row to outline only that class.')))
+            def tableHint = new Label(tr('Double-click a class to outline only its cells on the image. Click its colour to change it (this is the class colour in QuPath).'))
+            tableHint.setWrapText(true)
+            tableHint.setStyle('-fx-text-fill: #888;')
 
             def overlay = new GatedCellsOverlay(viewer.getOverlayOptions())
             viewer.getCustomOverlayLayers().add(overlay)
             def cbHighlight = new CheckBox(tr('Show on image'))
             cbHighlight.setSelected(true)
-            def colourPicker = new ColorPicker(Color.web(viewSettings['highlight'] ?: pickHighlightColour()))
-            colourPicker.setTooltip(new Tooltip(tr('Outline colour of gated cells on the image')))
 
             def btnSelect = new Button(tr('Select in QuPath'))
             def btnSave = new Button(tr('Save gate…'))
@@ -1542,31 +1714,85 @@ class PhenotypeViewerPanel {
             btnAddClass.setTooltip(new Tooltip(tr('Add the gate name to the classification of the gated cells, so the other tools can pick them as a phenotype.')))
             btnRemoveClass.setTooltip(new Tooltip(tr('Remove the gate name from every cell\'s classification.')))
 
+            /**
+             * Outline the cells in view on the image, each in its class colour: the
+             * one class picked in the table, or every class. With no gate drawn and
+             * every cell in scope listed there is nothing to single out, so nothing
+             * is drawn until a class is picked.
+             */
             def updateHighlight = {
-                overlay.cells = cbHighlight.isSelected() ? (state.members as List<PathObject>) : []
-                def c = colourPicker.getValue()
-                overlay.color = new java.awt.Color((float) c.getRed(), (float) c.getGreen(), (float) c.getBlue())
+                def members = state.members as List<PathObject>
+                String only = state.classFilter
+                String unclassified = tr('Unclassified')
+                List<PathObject> shown
+                if (only != null)
+                    shown = members.findAll { (it.getPathClass()?.toString() ?: unclassified) == only }
+                else
+                    shown = state.wholeScope ? [] : members
+                state.shown = shown
+                def byColour = new LinkedHashMap<Integer, List<PathObject>>()
+                int fallback = packRgb(state.unclassifiedColour as Color)
+                for (PathObject c : shown) {
+                    def rgb = c.getPathClass()?.getColor()
+                    int key = rgb == null ? fallback : ((rgb as int) & 0xFFFFFF)
+                    def list = byColour.get(key)
+                    if (list == null) {
+                        list = new ArrayList<PathObject>()
+                        byColour.put(key, list)
+                    }
+                    list.add(c)
+                }
+                overlay.groups = cbHighlight.isSelected() ? byColour.collect { k, v -> [new java.awt.Color(k as int), v] } : []
+                btnSelect.setDisable(shown.isEmpty())
                 viewer.repaintEntireImage()
             }
+            updateHighlightRef.run = updateHighlight
             cbHighlight.selectedProperty().addListener({ o, a, b -> updateHighlight() })
-            colourPicker.valueProperty().addListener({ o, a, b ->
-                def map = ImageSettings.load(imageData, VIEW_KEY)
-                def c = colourPicker.getValue()
-                map['highlight'] = String.format('#%02x%02x%02x', (int) Math.round(c.getRed() * 255),
-                        (int) Math.round(c.getGreen() * 255), (int) Math.round(c.getBlue() * 255))
-                ImageSettings.save(imageData, VIEW_KEY, map)
+
+            /** The class picked in the table changed: tick box, table marks and image follow. */
+            def filterChanged = {
+                state.syncingAll = true
+                cbAllClasses.setSelected(state.classFilter == null)
+                state.syncingAll = false
+                if (state.classFilter != null && !cbHighlight.isSelected())
+                    cbHighlight.setSelected(true)
+                table.refresh()
                 updateHighlight()
+                if (state.classFilter != null)
+                    labelStatus.setText(tr('On the image: only %s (%s cells). Tick "All classes" to show every class again.',
+                            state.classFilter, (state.shown as List).size()))
+            }
+            filterChangedRef.run = filterChanged
+            cbAllClasses.selectedProperty().addListener({ o, a, b ->
+                if (state.syncingAll) return
+                if (b) {
+                    state.classFilter = null
+                } else {
+                    // Unticked by hand: show the selected class, or the largest one
+                    def row = table.getSelectionModel().getSelectedItem() ?: (table.getItems().isEmpty() ? null : table.getItems()[0])
+                    state.classFilter = row == null ? null : row[0] as String
+                }
+                filterChanged()
             })
 
             def refreshActive = {
                 def g = activeGate()
                 def m = membersOf(g)
-                state.members = m.members
-                def members = m.members as List<PathObject>
+                List<PathObject> members
                 int universe = m.universe as int
+                int scopeTotal = (state.scopeCells as List).size()
                 if (g == null) {
-                    labelGate.setText(tr('No gate. Left-drag on the plot to draw one.'))
+                    // Nothing drawn: the cells in view are the whole population
+                    def pop = populationCells(state.showIn)
+                    members = pop == null ? (state.scopeCells as List<PathObject>) : new ArrayList<PathObject>(pop)
+                    state.wholeScope = pop == null
+                    labelGate.setText(pop == null
+                            ? tr('No gate drawn: the table lists all %s cells in scope. Left-drag on the plot to draw a gate.', members.size())
+                            : tr('No gate drawn: the table lists the %s cells of %s (%.1f%% of the cells in scope). Left-drag on the plot to gate inside them.',
+                            members.size(), gatePath(state.showIn), scopeTotal == 0 ? 0d : 100d * members.size() / scopeTotal))
                 } else {
+                    members = m.members as List<PathObject>
+                    state.wholeScope = false
                     String name = g.name ?: tr(CURRENT_GATE)
                     def p = state.plot
                     boolean onScreen = p != null && g.sameAxes(p.axes.x as String, p.axes.y as String, p.axes.log as boolean)
@@ -1581,16 +1807,29 @@ class PhenotypeViewerPanel {
                     labelGate.setText(share +
                             (onScreen ? '' : tr('\nDrawn on %s vs %s%s.', g.xMeas, g.yMeas, g.log ? tr(' (log)') : '')))
                 }
+                state.members = members
                 // Composition by classification
+                String unclassified = tr('Unclassified')
                 def inGate = new HashMap<String, Integer>()
+                def classOf = new HashMap<String, PathClass>()
                 for (PathObject c : members) {
-                    def k = c.getPathClass()?.toString() ?: tr('Unclassified')
+                    def pc = c.getPathClass()
+                    def k = pc?.toString() ?: unclassified
                     inGate.put(k, (inGate.get(k) ?: 0) + 1)
+                    if (pc != null) classOf.put(k, pc)
                 }
                 def rows = inGate.entrySet().sort { -it.value }.collect { e ->
                     [e.key, String.valueOf(e.value),
-                     String.format(Locale.ROOT, '%.1f', 100d * e.value / members.size())]
+                     String.format(Locale.ROOT, '%.1f', 100d * e.value / members.size()), classOf.get(e.key)]
                 }
+                // A class picked earlier that is not in view any more: back to every class
+                if (state.classFilter != null && !inGate.containsKey(state.classFilter))
+                    state.classFilter = null
+                state.syncingAll = true
+                cbAllClasses.setSelected(state.classFilter == null)
+                state.syncingAll = false
+                colCount.setText(g == null ? tr('Cells') : tr('In gate'))
+                colPct.setText(g == null ? tr('%s of listed cells', '%') : tr('%s of gate', '%'))
                 table.setItems(FXCollections.observableArrayList(rows))
 
                 boolean saved = state.active != null
@@ -1599,8 +1838,7 @@ class PhenotypeViewerPanel {
                 btnDelete.setDisable(!saved)
                 btnAddClass.setDisable(!saved || members.isEmpty())
                 btnRemoveClass.setDisable(!saved)
-                btnSelect.setDisable(members.isEmpty())
-                btnExport.setDisable(members.isEmpty())
+                btnExport.setDisable(g == null || members.isEmpty())
                 btnClear.setDisable(state.current == null)
                 updateHighlight()
                 drawOverlay()
@@ -1643,10 +1881,13 @@ class PhenotypeViewerPanel {
             comboGate.valueProperty().addListener({ o, was, now ->
                 if (state.restoring || now == null) return
                 state.active = now == CURRENT_GATE ? null : now
+                state.classFilter = null
                 def g = activeGate()
                 if (g != null && state.active != null) {
-                    if (g.parent != state.showIn) {
-                        state.showIn = g.parent
+                    // The population it was drawn in; one that no longer exists counts as all cells
+                    String home = g.parent != null && (state.gates.containsKey(g.parent) || markerPop(g.parent) != null) ? g.parent : null
+                    if (home != state.showIn) {
+                        state.showIn = home
                         refreshShowIn()
                         saveView()
                         rebuildPlot()
@@ -1659,6 +1900,7 @@ class PhenotypeViewerPanel {
 
             btnClear.setOnAction({ e ->
                 state.current = null
+                state.classFilter = null
                 refreshGateCombo(null)
                 refreshActive()
             })
@@ -1666,7 +1908,10 @@ class PhenotypeViewerPanel {
             // ---- axis change ------------------------------------------------------
 
             def axesChanged = { boolean clearDrawing ->
-                if (clearDrawing) state.current = null
+                if (clearDrawing) {
+                    state.current = null
+                    state.classFilter = null
+                }
                 updateAxisControls()
                 saveView()
                 rebuildPlot()
@@ -1677,18 +1922,26 @@ class PhenotypeViewerPanel {
             comboShowIn.valueProperty().addListener({ o, a, b ->
                 if (state.restoring || b == null) return
                 state.showIn = b == ALL_CELLS ? null : b
+                syncSign()
+                axesChanged(true)
+                // Tidy the list (a marker left on its negative side reads + again)
+                // once the combo box has finished with this change
+                Platform.runLater { refreshShowIn() }
+            })
+            // + / −: the other side of the marker population on screen
+            signGroup.selectedToggleProperty().addListener({ o, was, now ->
+                if (state.restoring || now == null) return
+                def cur = markerPop(state.showIn)
+                boolean positive = now.is(tbPositive)
+                if (cur == null || cur.positive == positive) return
+                state.showIn = popKey(cur.marker as String, positive)
+                refreshShowIn()
                 axesChanged(true)
             })
             [comboMode, comboX, comboY].each { combo ->
                 combo.valueProperty().addListener({ o, a, b -> if (!state.restoring) axesChanged(true) })
             }
             cbLog.selectedProperty().addListener({ o, a, b -> if (!state.restoring) axesChanged(true) })
-            comboColour.valueProperty().addListener({ o, a, b ->
-                if (state.restoring) return
-                saveView()
-                recolour()
-                redraw()
-            })
             btnResetView.setOnAction({ e ->
                 if (state.full != null) {
                     state.view = Arrays.copyOf(state.full as double[], 4)
@@ -1753,6 +2006,8 @@ class PhenotypeViewerPanel {
                 }
                 state.current = new CellGate(name: null, xMeas: ax.x, yMeas: ax.y, log: ax.log as boolean, points: poly,
                         parent: state.showIn)
+                // A new gate starts with every class outlined
+                state.classFilter = null
                 refreshGateCombo(null)
                 refreshActive()
             })
@@ -1768,7 +2023,8 @@ class PhenotypeViewerPanel {
             // ---- gate actions -----------------------------------------------------
 
             btnSelect.setOnAction({ e ->
-                def members = state.members as List<PathObject>
+                // The cells outlined on the image: the gate, or the one class picked in the table
+                def members = state.shown as List<PathObject>
                 if (members.isEmpty()) return
                 if (members.size() > SELECT_CONFIRM &&
                         !Dialogs.showConfirmDialog(tr(PANEL_TITLE), tr('Select %s cells in QuPath? This can take a moment.', members.size())))
@@ -1821,8 +2077,6 @@ class PhenotypeViewerPanel {
                         tr('%s cells have \'%s\' in their classification. Remove it from them too?', withClass, name))) {
                     def changed = stripFromClasses(name)
                     hierarchy.fireObjectClassificationsChangedEvent(hierarchy, changed)
-                    recolour()
-                    redraw()
                 }
                 state.gates.remove(name)
                 saveGates()
@@ -1848,9 +2102,7 @@ class PhenotypeViewerPanel {
                     changed.add(c)
                 }
                 hierarchy.fireObjectClassificationsChangedEvent(hierarchy, new ArrayList<>(changed))
-                recolour()
                 refreshActive()
-                redraw()
                 Dialogs.showInfoNotification(tr(PANEL_TITLE),
                         tr('Added \'%s\' to the classification of %s cells. Other tools can now use \'%s+\'. Press Ctrl+S to keep it.', name, members.size(), name))
             })
@@ -1861,9 +2113,7 @@ class PhenotypeViewerPanel {
                 def changed = stripFromClasses(name)
                 if (!changed.isEmpty())
                     hierarchy.fireObjectClassificationsChangedEvent(hierarchy, changed)
-                recolour()
                 refreshActive()
-                redraw()
                 labelStatus.setText(tr('Removed \'%s\' from the classification of %s cells.', name, changed.size()))
             })
 
@@ -1905,22 +2155,21 @@ class PhenotypeViewerPanel {
             // ---- layout -----------------------------------------------------------
 
             def toolBox = new HBox(6, tbLasso, tbRect, btnClear)
-            def highlightBox = new HBox(8, cbHighlight, colourPicker)
-            highlightBox.setAlignment(Pos.CENTER_LEFT)
+            def compositionBar = new HBox(12, new Label(tr('Composition')), cbAllClasses, cbHighlight)
+            compositionBar.setAlignment(Pos.CENTER_LEFT)
             def side = new VBox(8,
                     new Label(tr('Gate')), comboGate, toolBox, labelGate,
-                    new Label(tr('Composition')), table,
-                    highlightBox,
+                    compositionBar, table, tableHint,
                     btnSelect, btnSave, btnDelete,
                     new Separator(), btnAddClass, btnRemoveClass,
                     new Separator(), btnExport)
-            side.setPrefWidth(340)
-            side.setMinWidth(300)
+            side.setPrefWidth(390)
+            side.setMinWidth(330)
             VBox.setVgrow(table, Priority.ALWAYS)
 
             def hint = new Label(tr('Left-drag: draw a gate · Scroll: zoom · Right-drag: pan'))
             hint.setStyle('-fx-text-fill: #888;')
-            def plotBox = new VBox(4, plotPane, hint, legendPane)
+            def plotBox = new VBox(4, plotPane, hint)
             VBox.setVgrow(plotPane, Priority.ALWAYS)
             HBox.setHgrow(plotBox, Priority.ALWAYS)
             def centre = new HBox(12, plotBox, side)
