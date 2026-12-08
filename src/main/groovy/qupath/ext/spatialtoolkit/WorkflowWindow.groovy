@@ -38,6 +38,7 @@ class WorkflowWindow {
     private final Map<String, Button> links = [:]
     private final Map<Label, String> headings = [:]
     private final Button layerButton = new Button()
+    private final Button contactButton = new Button()
     private final ComboBox<String> languageBox = new ComboBox<String>()
     private final Timeline refresh
     private Stage panelStage
@@ -104,6 +105,10 @@ class WorkflowWindow {
         languageBox.maxWidth = Double.MAX_VALUE
         languageBox.onAction = { switchLanguage(languageBox.value == '中文' ? 'zh' : 'en') }
         navigation.children.addAll(new Separator(), new Label('Language / 语言'), languageBox)
+        contactButton.text = Lang.t('Contact…')
+        contactButton.maxWidth = Double.MAX_VALUE
+        contactButton.onAction = { Contact.show(stage) }
+        navigation.children.addAll(new Separator(), contactButton)
         footer.padding = new Insets(10)
         footer.alignment = Pos.CENTER_RIGHT
         root.left = navigation
@@ -156,6 +161,7 @@ class WorkflowWindow {
         headings.each { label, en -> label.text = Lang.t(en) }
         links.each { key, button -> button.text = Lang.t(TITLES[key]) }
         layerButton.text = Lang.t('Saved result layers…')
+        contactButton.text = Lang.t('Contact…')
         def step = current
         if (step != null && !busy()) {
             current = null

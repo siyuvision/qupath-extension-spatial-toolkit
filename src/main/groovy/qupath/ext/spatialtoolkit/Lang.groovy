@@ -90,6 +90,16 @@ class Lang {
             'Language set to English.': '已切换为英文（English）。',
             'Language set to Chinese.': '已切换为中文。',
 
+            // contact window (workflow window button and extension menu)
+            'Contact…': '联系方式…',
+            'Contact': '联系方式',
+            'Questions, problems or custom analysis: get in touch.': '使用问题、报错或定制分析，欢迎联系。',
+            'WeChat': '微信',
+            'Email': '邮箱',
+            'Copy': '复制',
+            'Copied': '已复制',
+            'Close': '关闭',
+
             // saved result layers and the buttons injected into the spatial panels
             'Could not restore result layers: %s': '无法恢复结果图层：%s',
             'Saved result layer. Use File → Save (Ctrl+S) to persist image data. Manage visibility in Saved result layers.':

@@ -64,6 +64,8 @@ class SpatialToolkitExtension implements QuPathExtension {
                 { -> Dialogs.showInfoNotification('Spatial Toolkit',
                         Lang.t('Version: %s\nRequires QuPath 0.7.0. See the release package for build details.',
                                 SpatialToolkitExtension.getPackage().getImplementationVersion() ?: Lang.t('development'))) } as Runnable)
+        gui.installCommand("$MENU>Contact",
+                { -> Contact.show(gui.getStage()) } as Runnable)
         // Bilingual on purpose: whoever cannot read the current language can still find it
         gui.installCommand("$MENU>Language \u2014 \u8bed\u8a00>English", { ->
             Lang.setLang('en')
