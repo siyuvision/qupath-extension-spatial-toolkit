@@ -68,4 +68,4 @@ The same details are under `Contact…` in the workflow window.
 
 ## License
 
-[MIT](LICENSE). The bundled InstanSeg inference core (`libs/`) is from the QuPath InstanSeg extension, Apache License 2.0.
+[GNU General Public License v3.0](LICENSE) or any later version, the same as QuPath. The bundled InstanSeg inference core (`libs/`) is from the QuPath InstanSeg extension, Apache License 2.0.

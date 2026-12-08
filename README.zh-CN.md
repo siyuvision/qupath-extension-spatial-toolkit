@@ -68,4 +68,4 @@ QuPath 0.7 扩展，用于多重免疫荧光（mIF）图像的空间分析。一
 
 ## 许可证
 
-[MIT](LICENSE)。内置的 InstanSeg 推理内核（`libs/`）来自 QuPath InstanSeg 扩展，Apache License 2.0。
+[GNU 通用公共许可证 v3.0](LICENSE) 或更高版本，与 QuPath 相同。内置的 InstanSeg 推理内核（`libs/`）来自 QuPath InstanSeg 扩展，Apache License 2.0。
