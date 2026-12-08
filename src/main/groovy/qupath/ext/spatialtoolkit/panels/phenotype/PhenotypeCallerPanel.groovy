@@ -48,6 +48,7 @@ import javafx.scene.control.cell.PropertyValueFactory
 import javafx.scene.layout.HBox
 import javafx.scene.layout.Priority
 import javafx.scene.layout.VBox
+import javafx.stage.FileChooser
 import javafx.stage.Stage
 import javafx.stage.Window
 import java.awt.BasicStroke
@@ -173,8 +174,43 @@ class Zh {
                 '有 %s 个细胞的分类里带着门的名称（%s）。应用分类会把这些名称去掉。之后在表型查看器里点“更新门测量值”时，可以选择加回去。',
         'Apply': '应用',
         'Cancel': '取消',
+        'Save thresholds…': '保存阈值…',
+        'Load thresholds…': '载入阈值…',
+        'Apply to other images…': '套用到其他图像…',
+        'Save the compartment, threshold and on/off of every marker to a CSV file (Spatial Figures reads it too).': '把每个 marker 的区室、阈值和是否勾选保存成 CSV 文件（空间作图也能读）。',
+        'Fill the table from a thresholds CSV saved here or by Apply classifications. Classifications change only when you press Apply classifications.': '从这里保存的、或“应用分类”自动写出的阈值 CSV 填回表格。细胞分类要点“应用分类”才会改变。',
+        'Classify other images of the project with these thresholds, as Apply classifications does here.': '用这组阈值给项目里的其他图像分类，效果和在这里点“应用分类”一样。',
+        'Save thresholds': '保存阈值',
+        'Load thresholds': '载入阈值',
+        'Saved the thresholds of %s markers to %s.': '已把 %s 个 marker 的阈值保存到 %s。',
+        'Could not save %s: %s': '无法保存 %s：%s',
+        'Could not read %s: %s': '无法读取 %s：%s',
+        '%s has no thresholds: it needs a header line with marker and threshold columns.': '%s 里没有阈值：第一行要有 marker 和 threshold 两列。',
+        'Loaded thresholds for %s markers from %s.': '已载入 %s 个 marker 的阈值（%s）。',
+        'Not on this image, skipped: %s.': '这张图上没有，已跳过：%s。',
+        'Compartment not measured on this image, left unchanged: %s.': '这张图上没测这个区室，保持不变：%s。',
+        'Not in the file, left unchanged: %s.': '文件里没有，保持不变：%s。',
+        'Classifications change only when you press Apply classifications.': '细胞分类要点“应用分类”才会改变。',
+        'Open a project to apply the thresholds to its other images.': '请先打开项目，才能把阈值套用到项目里的其他图像。',
+        'The project has no other images.': '项目里没有其他图像。',
+        'Apply these thresholds to other images': '把这组阈值套用到其他图像',
+        'Tick the images to classify with these thresholds (%s markers in use). Each one is classified as Apply classifications does here, its thresholds are stored with it, and it is saved. Gate names added by the Phenotype viewer are removed from its classes.':
+                '勾选要用这组阈值分类的图像（用到 %s 个 marker）。每张图都会像在这里点“应用分类”一样重新分类，阈值随图保存，并保存图像。表型查看器加进分类的门名会被去掉。',
+        'Select all': '全选',
+        '%s (this image: use Apply classifications)': '%s（当前图像：请用“应用分类”）',
+        '%s (open in a viewer: close it first)': '%s（正在查看器中打开：请先关闭）',
+        'Tick at least one image.': '请至少勾选一张图像。',
+        'Applying to image %s of %s: %s…': '正在套用第 %s / %s 张：%s…',
+        'Applied to %s of %s images.': '已套用到 %s / %s 张图像。',
+        '%s: %s cells, %s classes': '%s：%s 个细胞，%s 类',
+        '%s: skipped, no cells': '%s：已跳过，没有细胞',
+        '%s: skipped, no measurement \'%s\'': '%s：已跳过，没有测量值“%s”',
+        '%s: skipped, could not open or save (%s)': '%s：已跳过，无法打开或保存（%s）',
         'Threshold:': '阈值：',
         'Negative class:': '阴性分类：',
+        'Keep other classes': '保留其他分类',
+        'Keep class names that are not markers, such as Tumor or Stroma from a QuPath object classifier: a Tumor cell positive for CD8 becomes Tumor: CD8. Gate names the Phenotype viewer added are still removed. Untick to rebuild every class from the markers alone.':
+                '保留不是 marker 名的分类，比如 QuPath 对象分类器分出的 Tumor 或 Stroma：CD8 阳性的 Tumor 细胞会变成 Tumor: CD8。表型查看器加进去的门名仍会去掉。取消勾选则完全按 marker 重新生成每个细胞的分类。',
         '%s cells   ·   %s markers detected from the image channels   ·   compartments available: %s': '%s 个细胞   ·   从图像通道识别出 %s 个 marker   ·   可用区室：%s',
         'Drag the threshold line on the chart. Outlines follow the cells in the current view while you drag; counts, the table and the rest of the slide update when you release. With the preview switches ticked, only DAPI and this marker are shown, everything below the threshold is blacked out, and passing cells are outlined.': '在图上拖动阈值线。拖动时轮廓只跟随当前视野中的细胞；松开鼠标后，计数、表格和整张切片的其余部分才会更新。勾选预览开关后，只显示 DAPI 和当前 marker，低于阈值的部分全部变黑，并勾勒出超过阈值的细胞。',
     ]
@@ -629,7 +665,9 @@ class PhenotypeCallerPanel {
         // changes a setting calls it through here rather than referring to a closure
         // declared further down, which would not be in scope yet.
         def state = [rows: [], values: [:], range: [:], savedDisplay: null, overlay: null,
-                 save: null, restoring: false, thresholdSeries: null, histStats: null]
+                 save: null, restoring: false, thresholdSeries: null, histStats: null,
+                 // negative class names used before on this image: never a class to keep
+                 formerNegatives: new HashSet<String>()]
 
         // ---------------------------------------------------------------------------
         // UI
@@ -1285,6 +1323,12 @@ class PhenotypeCallerPanel {
             def fieldNegative = new TextField('')
             fieldNegative.setPromptText(tr('optional class for cells with no positive marker'))
             fieldNegative.setPrefWidth(260)
+            // Classes that are not markers, such as Tumor from a QuPath object
+            // classifier, stay on the cells: a Tumor cell positive for CD8 becomes
+            // "Tumor: CD8". Unticked, classes are rebuilt from the markers alone.
+            def cbKeepOther = new CheckBox(tr('Keep other classes'))
+            cbKeepOther.setSelected(true)
+            cbKeepOther.setTooltip(new javafx.scene.control.Tooltip(tr('Keep class names that are not markers, such as Tumor or Stroma from a QuPath object classifier: a Tumor cell positive for CD8 becomes Tumor: CD8. Gate names the Phenotype viewer added are still removed. Untick to rebuild every class from the markers alone.')))
 
             // ---------------------------------------------------------------------
             // Restoring what was set last time on this image
@@ -1292,9 +1336,8 @@ class PhenotypeCallerPanel {
 
             def settingsKey = 'spatialtoolkit.phenotype.v1'
 
-            def saveSettings = {
-                if (state.restoring)
-                    return
+            /** What is stored on an image for this panel: every row, the log scale, the negative class. */
+            def settingsMap = {
                 def out = [:]
                 state.rows.each { r ->
                     def m = r.getMarker()
@@ -1307,7 +1350,15 @@ class PhenotypeCallerPanel {
                 }
                 out['logScale'] = String.valueOf(cbLog2.isSelected())
                 out['negativeClass'] = fieldNegative?.getText()?.trim() ?: ''
-                ImageSettings.save(panelImageData, settingsKey, out)
+                out['keepOtherClasses'] = String.valueOf(cbKeepOther.isSelected())
+                // Negative classes Apply has given: dropped, not kept, if the name changes
+                out['negativesUsed'] = (state.formerNegatives as Set<String>).join('\u001D')
+                return out
+            }
+            def saveSettings = {
+                if (state.restoring)
+                    return
+                ImageSettings.save(panelImageData, settingsKey, settingsMap())
             }
 
             def restoreSettings = {
@@ -1340,8 +1391,14 @@ class PhenotypeCallerPanel {
                     if (log != null)
                         cbLog2.setSelected(Boolean.parseBoolean(log))
                     def neg = saved['negativeClass']
-                    if (neg != null)
+                    if (neg != null) {
                         fieldNegative.setText(neg)
+                        if (neg) state.formerNegatives.add(neg.toLowerCase())
+                    }
+                    def keep = saved['keepOtherClasses']
+                    if (keep != null)
+                        cbKeepOther.setSelected(Boolean.parseBoolean(keep))
+                    (saved['negativesUsed'] ?: '').split('\u001D').each { if (it) state.formerNegatives.add(it.toLowerCase()) }
                 } finally {
                     state.restoring = false
                 }
@@ -1351,11 +1408,46 @@ class PhenotypeCallerPanel {
             state.save = saveSettings
             cbLog2.selectedProperty().addListener({ o, was, now -> state.save?.call() })
             fieldNegative.textProperty().addListener({ o, was, now -> state.save?.call() })
+            cbKeepOther.selectedProperty().addListener({ o, was, now -> state.save?.call() })
 
             restoreSettings()
+            // Count the positives for the thresholds just restored; the table would
+            // otherwise show 0 until a row is touched, and a saved file would say so too
+            rows.each { refreshRow(it) }
 
             def labelPreview = new Label('')
             labelPreview.setWrapText(true)
+
+            /**
+             * Names never kept from a cell's old class (lower case): every marker of
+             * the table, the negative class now and before, and the given gate names.
+             */
+            def dropNames = { Collection gateNames, String negName, Collection formerNegs ->
+                def out = new HashSet<String>()
+                rows.each { out.add(it.getMarker().toLowerCase()) }
+                gateNames.each { out.add((it as String).toLowerCase()) }
+                formerNegs.each { if (it) out.add((it as String).toLowerCase()) }
+                if (negName) out.add(negName.toLowerCase())
+                return out
+            }
+
+            /**
+             * A cell's new class: the names it keeps from its old class (when keep is
+             * on), then the markers it is positive for, or the negative class when
+             * there are none. memo: old class -> names kept, shared over the cells.
+             */
+            def classFor = { PathClass old, List positives, String negName, Set<String> drop, boolean keep, Map memo ->
+                List kept = []
+                if (keep && old != null) {
+                    kept = memo.get(old) as List
+                    if (kept == null) {
+                        kept = PathClassTools.splitNames(old).findAll { !drop.contains(it.toLowerCase()) }
+                        memo.put(old, kept)
+                    }
+                }
+                def parts = kept + (positives.isEmpty() ? (negName ? [negName] : []) : positives)
+                return parts.isEmpty() ? null : PathClass.fromCollection(parts)
+            }
 
             def buildClasses = {
                 def active = rows.findAll { it.getUse() && !Double.isNaN(it.getThreshold()) }
@@ -1364,6 +1456,10 @@ class PhenotypeCallerPanel {
                 def counts = new TreeMap<String, Integer>()
                 def assignment = new HashMap<PathObject, PathClass>()
                 String negName = fieldNegative.getText()?.trim()
+                boolean keep = cbKeepOther.isSelected()
+                def drop = dropNames(ImageSettings.load(panelImageData, VIEWER_GATES_KEY).keySet(), negName,
+                        state.formerNegatives as Set<String>)
+                def memo = new HashMap<PathClass, List>()
                 for (PathObject det : detections) {
                     def ml = det.getMeasurementList()
                     def positives = []
@@ -1372,11 +1468,7 @@ class PhenotypeCallerPanel {
                         if (!Double.isNaN(v) && v > row.getThreshold())
                             positives.add(row.getMarker())
                     }
-                    PathClass pc
-                    if (positives.isEmpty())
-                        pc = negName ? PathClass.fromString(negName) : null
-                    else
-                        pc = PathClass.fromCollection(positives)
+                    PathClass pc = classFor(det.getPathClass(), positives, negName, drop, keep, memo)
                     assignment.put(det, pc)
                     def key = pc == null ? '(unclassified)' : pc.toString()
                     counts[key] = (counts[key] ?: 0) + 1
@@ -1398,18 +1490,28 @@ class PhenotypeCallerPanel {
                         (lines.size() > 14 ? tr('   … and %s more', lines.size() - 14) : ''))
             })
 
-            def thresholdsCsvText = {
-                def sb = new StringBuilder('marker,compartment,measurement,threshold,log_scale,positive,total\n')
+            /**
+             * The thresholds as CSV, one line per marker. Columns are read by name
+             * (Spatial Figures, Load thresholds), so "use" could be added at the end.
+             * positives: marker -> positive cells on the image the file describes.
+             */
+            def thresholdsCsv = { Map positives, int total ->
+                def sb = new StringBuilder('marker,compartment,measurement,threshold,log_scale,positive,total,use\n')
                 rows.each { row ->
                     sb.append('"').append(row.getMarker()).append('","')
                             .append(row.getCompartment()).append('","')
                             .append(row.getMeasurement()).append('",')
-                            .append(Double.isNaN(row.getThreshold()) ? '' : String.format('%.6f', row.getThreshold()))
+                            // Full precision: a file loaded back gives the same positives
+                            .append(Double.isNaN(row.getThreshold()) ? '' : String.valueOf(row.getThreshold()))
                             .append(',').append(cbLog2.isSelected())
-                            .append(',').append(row.getPositive())
-                            .append(',').append(detections.size()).append('\n')
+                            .append(',').append(positives[row.getMarker()] ?: 0)
+                            .append(',').append(total)
+                            .append(',').append(row.getUse()).append('\n')
                 }
                 return sb.toString()
+            }
+            def thresholdsCsvText = {
+                thresholdsCsv(rows.collectEntries { [(it.getMarker()): it.getPositive()] }, detections.size())
             }
             /** Prefer the open image's project entry folder; fall back to the project directory. */
             def defaultThresholdsFile = {
@@ -1506,6 +1608,9 @@ class PhenotypeCallerPanel {
                         ImageSettings.save(panelImageData, VIEWER_GATES_KEY, gates)
                 }
                 r.assignment.each { det, pc -> det.setPathClass(pc) }
+                String negUsed = fieldNegative.getText()?.trim()
+                if (negUsed && state.formerNegatives.add(negUsed.toLowerCase()))
+                    state.save?.call()
                 def hierarchy = getCurrentViewer().getImageData().getHierarchy()
                 hierarchy.fireObjectClassificationsChangedEvent(hierarchy, new ArrayList<>(r.assignment.keySet()))
                 getCurrentViewer().repaintEntireImage()
@@ -1517,6 +1622,340 @@ class PhenotypeCallerPanel {
                         tr('Classified %s cells into %s classes.', r.assignment.size(), r.counts.size()) + extra)
             })
 
+            // ---- thresholds to and from files, and onto other images ------------
+
+            def labelFile = new Label('')
+            labelFile.setWrapText(true)
+            labelFile.setStyle('-fx-text-fill: #2c6fbb;')
+
+            /** Where a threshold file is offered first: the project folder, else none. */
+            def projectFolder = {
+                try {
+                    def p = getProject()?.getPath()?.toFile()
+                    if (p != null)
+                        return p.isFile() ? p.getParentFile() : p
+                } catch (Throwable ignored) { }
+                return null
+            }
+            String imageBase = (server.getMetadata()?.getName() ?: 'image').replaceAll(/\s+-\s+resolution\s+#\d+$/, '')
+                    .replaceAll(/\.[A-Za-z0-9]+$/, '').replaceAll(/[^A-Za-z0-9_.\-]+/, '_').replaceAll(/_+/, '_').replaceAll(/^_|_$/, '')
+
+            def btnSaveThr = new Button(tr('Save thresholds…'))
+            btnSaveThr.setTooltip(new javafx.scene.control.Tooltip(tr('Save the compartment, threshold and on/off of every marker to a CSV file (Spatial Figures reads it too).')))
+            btnSaveThr.setOnAction({ e ->
+                def chooser = new FileChooser()
+                chooser.setTitle(tr('Save thresholds'))
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
+                def dir = projectFolder()
+                if (dir != null && dir.isDirectory()) chooser.setInitialDirectory(dir)
+                chooser.setInitialFileName(imageBase + '_thresholds.csv')
+                def file = chooser.showSaveDialog(btnSaveThr.getScene()?.getWindow())
+                if (file == null) return
+                try {
+                    file.setText(thresholdsCsvText(), 'UTF-8')
+                    labelFile.setText(tr('Saved the thresholds of %s markers to %s.', rows.count { !Double.isNaN(it.getThreshold()) }, file.getName()))
+                } catch (Exception ex) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Could not save %s: %s', file.getName(), ex.getMessage() ?: ex))
+                }
+            })
+
+            /** One CSV line into fields; quoted fields may hold commas and doubled quotes. */
+            def splitCsv = { String line ->
+                def out = []
+                def sb = new StringBuilder()
+                boolean quoted = false
+                for (int i = 0; i < line.length(); i++) {
+                    char ch = line.charAt(i)
+                    if (quoted) {
+                        if (ch == '"' as char) {
+                            if (i + 1 < line.length() && line.charAt(i + 1) == '"' as char) { sb.append('"'); i++ }
+                            else quoted = false
+                        } else sb.append(ch)
+                    } else if (ch == '"' as char) {
+                        quoted = true
+                    } else if (ch == ',' as char) {
+                        out.add(sb.toString()); sb.setLength(0)
+                    } else sb.append(ch)
+                }
+                out.add(sb.toString())
+                return out
+            }
+
+            def btnLoadThr = new Button(tr('Load thresholds…'))
+            btnLoadThr.setTooltip(new javafx.scene.control.Tooltip(tr('Fill the table from a thresholds CSV saved here or by Apply classifications. Classifications change only when you press Apply classifications.')))
+            btnLoadThr.setOnAction({ e ->
+                def chooser = new FileChooser()
+                chooser.setTitle(tr('Load thresholds'))
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter('CSV', '*.csv'))
+                def dir = projectFolder()
+                if (dir != null && dir.isDirectory()) chooser.setInitialDirectory(dir)
+                def file = chooser.showOpenDialog(btnLoadThr.getScene()?.getWindow())
+                if (file == null) return
+                List<String> lines
+                try {
+                    lines = file.readLines('UTF-8').findAll { it.trim() }
+                } catch (Exception ex) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Could not read %s: %s', file.getName(), ex.getMessage() ?: ex))
+                    return
+                }
+                def header = lines.isEmpty() ? [] : splitCsv(lines[0].replace('\uFEFF', '')).collect { it.trim().toLowerCase() }
+                int iMarker = header.indexOf('marker')
+                int iThr = header.indexOf('threshold')
+                int iComp = header.indexOf('compartment')
+                int iUse = header.indexOf('use')
+                int iLog = header.indexOf('log_scale')
+                if (iMarker < 0 || iThr < 0) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('%s has no thresholds: it needs a header line with marker and threshold columns.', file.getName()))
+                    return
+                }
+                def loaded = []
+                def notHere = []
+                def noComp = []
+                def inFile = new HashSet<String>()
+                String logValue = null
+                for (String line : lines.drop(1)) {
+                    def f = splitCsv(line)
+                    String marker = f.size() > iMarker ? f[iMarker].trim() : ''
+                    if (!marker) continue
+                    inFile.add(marker.toLowerCase())
+                    MarkerRow row = rows.find { it.getMarker() == marker } ?: rows.find { it.getMarker().equalsIgnoreCase(marker) }
+                    if (row == null) {
+                        notHere.add(marker)
+                        continue
+                    }
+                    String comp = iComp >= 0 && f.size() > iComp ? f[iComp].trim() : ''
+                    if (comp.startsWith('Whole object')) comp = WHOLE_OBJECT
+                    if (comp && comp != row.getCompartment()) {
+                        // A threshold belongs to its compartment: without that
+                        // measurement here, neither is taken
+                        if (!compartmentsForChannel(row.getChannel()).contains(comp)) {
+                            noComp.add(row.getMarker() + ' (' + tr(comp) + ')')
+                            continue
+                        }
+                        // Switching recomputes Otsu; the file's threshold comes next
+                        row.setCompartment(comp)
+                    }
+                    String thr = f.size() > iThr ? f[iThr].trim() : ''
+                    double value = Double.NaN
+                    if (thr) {
+                        try { value = Double.parseDouble(thr) } catch (NumberFormatException ignored) { }
+                    }
+                    row.setThreshold(value)
+                    if (iUse >= 0 && f.size() > iUse && f[iUse].trim())
+                        row.useProperty().set(Boolean.parseBoolean(f[iUse].trim()))
+                    if (iLog >= 0 && f.size() > iLog && f[iLog].trim())
+                        logValue = f[iLog].trim()
+                    refreshRow(row)
+                    loaded.add(row.getMarker())
+                }
+                if (logValue != null)
+                    cbLog2.setSelected(Boolean.parseBoolean(logValue))
+                def untouched = rows.findAll { !inFile.contains(it.getMarker().toLowerCase()) }*.getMarker()
+                def sel = table.getSelectionModel().getSelectedItem()
+                if (sel != null) {
+                    fieldThreshold.setText(Double.isNaN(sel.getThreshold()) ? '' : String.format('%.4f', sel.getThreshold()))
+                    drawChart(sel)
+                    applyPreview(sel)
+                }
+                table.refresh()
+                state.save?.call()
+                def parts = [tr('Loaded thresholds for %s markers from %s.', loaded.size(), file.getName())]
+                if (!notHere.isEmpty()) parts.add(tr('Not on this image, skipped: %s.', notHere.join(', ')))
+                if (!noComp.isEmpty()) parts.add(tr('Compartment not measured on this image, left unchanged: %s.', noComp.join(', ')))
+                if (!untouched.isEmpty()) parts.add(tr('Not in the file, left unchanged: %s.', untouched.join(', ')))
+                parts.add(tr('Classifications change only when you press Apply classifications.'))
+                labelFile.setText(parts.join(' '))
+            })
+
+            /**
+             * Classify one other image with the rows as they are now. Returns a line
+             * for the report. Nothing is written when a measurement is missing.
+             */
+            def applyToEntry = { entry, List active, Map settings, String negName ->
+                String name = entry.getImageName()
+                def data = entry.readImageData()
+                try {
+                    def hierarchy = data.getHierarchy()
+                    def cells = new ArrayList<PathObject>(hierarchy.getDetectionObjects())
+                    if (cells.isEmpty())
+                        return [ok: false, line: tr('%s: skipped, no cells', name)]
+                    // Every marker in use must be measured here, or its cells would
+                    // all read as negative without anything saying so
+                    def carried = new HashSet<String>()
+                    for (int i = 0; i < Math.min(cells.size(), 200); i++)
+                        carried.addAll(cells[i].getMeasurementList().getNames())
+                    def missing = active.find { !carried.contains(it.measurement) }
+                    if (missing != null)
+                        return [ok: false, line: tr('%s: skipped, no measurement \'%s\'', name, missing.measurement)]
+                    // Gate names in the classes go with the rebuild; note them on the
+                    // gate records, as Apply classifications does here
+                    def gates = ImageSettings.load(data, VIEWER_GATES_KEY)
+                    def gateNames = gates.keySet()
+                    def noted = new LinkedHashSet<String>()
+                    def positives = [:]
+                    def classes = new HashSet<String>()
+                    // That image's own negative classes from before go, like this one's
+                    def before = ImageSettings.load(data, settingsKey)
+                    def formerNeg = new HashSet<String>()
+                    if (before['negativeClass']) formerNeg.add(before['negativeClass'] as String)
+                    (before['negativesUsed'] ?: '').split('\u001D').each { if (it) formerNeg.add(it) }
+                    def drop = dropNames(gateNames, negName, formerNeg + (state.formerNegatives as Set<String>))
+                    def memo = new HashMap<PathClass, List>()
+                    boolean keep = Boolean.parseBoolean(settings['keepOtherClasses'] as String)
+                    for (PathObject det : cells) {
+                        def pc = det.getPathClass()
+                        if (pc != null && !gateNames.isEmpty())
+                            noted.addAll(qupath.lib.objects.classes.PathClassTools.splitNames(pc).findAll { gateNames.contains(it) })
+                        def ml = det.getMeasurementList()
+                        def pos = []
+                        for (def a : active) {
+                            double v = ml.getOrDefault(a.measurement as String, Double.NaN)
+                            if (!Double.isNaN(v) && v > (a.threshold as double)) {
+                                pos.add(a.marker)
+                                positives[a.marker] = (positives[a.marker] ?: 0) + 1
+                            }
+                        }
+                        def newClass = classFor(pc, pos, negName, drop, keep, memo)
+                        det.setPathClass(newClass)
+                        classes.add(newClass == null ? '' : newClass.toString())
+                    }
+                    noted.each { String g ->
+                        def fields = new ArrayList<String>((gates[g] as String).split('\u001D', -1) as List<String>)
+                        if (fields.size() >= 6) return
+                        while (fields.size() < 5) fields.add('')
+                        fields.add('true')
+                        gates[g] = fields.join('\u001D')
+                    }
+                    if (!noted.isEmpty())
+                        ImageSettings.save(data, VIEWER_GATES_KEY, gates)
+                    def stored = new LinkedHashMap(settings)
+                    def used = new LinkedHashSet<String>(formerNeg.collect { it.toLowerCase() })
+                    used.addAll(state.formerNegatives as Set<String>)
+                    if (negName) used.add(negName.toLowerCase())
+                    stored['negativesUsed'] = used.join('\u001D')
+                    ImageSettings.save(data, settingsKey, stored)
+                    def folder = entry.getEntryPath()?.toFile()
+                    if (folder != null) {
+                        folder.mkdirs()
+                        new File(folder, THRESHOLDS_FILENAME).setText(thresholdsCsv(positives, cells.size()), 'UTF-8')
+                    }
+                    entry.saveImageData(data)
+                    return [ok: true, line: tr('%s: %s cells, %s classes', name, cells.size(), classes.size())]
+                } finally {
+                    try { data.getServer().close() } catch (Throwable ignored) { }
+                }
+            }
+
+            def btnApplyOthers = new Button(tr('Apply to other images…'))
+            btnApplyOthers.setTooltip(new javafx.scene.control.Tooltip(tr('Classify other images of the project with these thresholds, as Apply classifications does here.')))
+            btnApplyOthers.setOnAction({ e ->
+                def project = getProject()
+                if (project == null) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Open a project to apply the thresholds to its other images.'))
+                    return
+                }
+                def active = rows.findAll { it.getUse() && !Double.isNaN(it.getThreshold()) }.collect {
+                    [marker: it.getMarker(), measurement: it.getMeasurement(), threshold: it.getThreshold()]
+                }
+                if (active.isEmpty()) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Set a threshold for at least one marker first.'))
+                    return
+                }
+                def here = project.getEntry(panelImageData)
+                // Images open in a viewer are left out: writing them here would be
+                // undone, or undo something, when the viewer saves its own copy
+                def open = qupath.getViewerManager().getAllViewers().collect { v ->
+                    def d = v.getImageData()
+                    d == null ? null : project.getEntry(d)
+                }.findAll { it != null }
+                def entries = new ArrayList(project.getImageList())
+                if (entries.findAll { it != here }.isEmpty()) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('The project has no other images.'))
+                    return
+                }
+                def boxes = []
+                def list = new VBox(4)
+                entries.each { entry ->
+                    String name = entry.getImageName()
+                    def box = new CheckBox(name)
+                    box.setUserData(entry)
+                    if (entry == here) {
+                        box.setText(tr('%s (this image: use Apply classifications)', name))
+                        box.setDisable(true)
+                    } else if (open.contains(entry)) {
+                        box.setText(tr('%s (open in a viewer: close it first)', name))
+                        box.setDisable(true)
+                    } else {
+                        boxes.add(box)
+                    }
+                    list.getChildren().add(box)
+                }
+                def selectAll = new CheckBox(tr('Select all'))
+                def syncing = [busy: false]
+                selectAll.selectedProperty().addListener({ o, was, now ->
+                    if (syncing.busy) return
+                    syncing.busy = true
+                    boxes.each { it.setSelected(now) }
+                    syncing.busy = false
+                })
+                boxes.each { b ->
+                    b.selectedProperty().addListener({ o, was, now ->
+                        if (syncing.busy) return
+                        syncing.busy = true
+                        selectAll.setSelected(boxes.every { it.isSelected() })
+                        syncing.busy = false
+                    })
+                }
+                def intro = new Label(tr('Tick the images to classify with these thresholds (%s markers in use). Each one is classified as Apply classifications does here, its thresholds are stored with it, and it is saved. Gate names added by the Phenotype viewer are removed from its classes.', active.size()))
+                intro.setWrapText(true)
+                intro.setMaxWidth(560)
+                def scrollList = new ScrollPane(list)
+                scrollList.setFitToWidth(true)
+                scrollList.setPrefViewportHeight(Math.min(360, Math.max(80, entries.size() * 26)))
+                def dialog = new Dialog<ButtonType>()
+                def owner = btnApplyOthers.getScene()?.getWindow()
+                if (owner != null) dialog.initOwner(owner)
+                dialog.setTitle(tr('Apply these thresholds to other images'))
+                def go = new ButtonType(tr('Apply'), ButtonBar.ButtonData.OK_DONE)
+                def stop = new ButtonType(tr('Cancel'), ButtonBar.ButtonData.CANCEL_CLOSE)
+                dialog.getDialogPane().getButtonTypes().setAll(go, stop)
+                dialog.getDialogPane().setContent(new VBox(10, intro, selectAll, scrollList))
+                if (dialog.showAndWait().orElse(stop) != go)
+                    return
+                def chosen = boxes.findAll { it.isSelected() }.collect { it.getUserData() }
+                if (chosen.isEmpty()) {
+                    Dialogs.showErrorMessage(tr(PANEL_TITLE), tr('Tick at least one image.'))
+                    return
+                }
+                def settings = settingsMap()
+                String negName = fieldNegative.getText()?.trim()
+                def buttons = [btnApply, btnApplyOthers, btnLoadThr]
+                buttons.each { it.setDisable(true) }
+                def work = {
+                    def report = []
+                    int done = 0
+                    chosen.eachWithIndex { entry, int i ->
+                        Platform.runLater { labelPreview.setText(tr('Applying to image %s of %s: %s…', i + 1, chosen.size(), entry.getImageName())) }
+                        try {
+                            def r = applyToEntry(entry, active, settings, negName)
+                            report.add(r.line)
+                            if (r.ok) done++
+                        } catch (Throwable ex) {
+                            report.add(tr('%s: skipped, could not open or save (%s)', entry.getImageName(), ex.getMessage() ?: ex.getClass().getSimpleName()))
+                        }
+                    }
+                    Platform.runLater {
+                        buttons.each { it.setDisable(false) }
+                        String summary = tr('Applied to %s of %s images.', done, chosen.size())
+                        labelPreview.setText(summary)
+                        Dialogs.showMessageDialog(tr(PANEL_TITLE), summary + '\n\n' + report.join('\n'))
+                    }
+                }
+                def thread = new Thread(work as Runnable, 'phenotype-caller-apply-others')
+                thread.setDaemon(true)
+                thread.start()
+            })
+
             // ---- layout ---------------------------------------------------------
 
             def thrBox = new HBox(6, new Label(tr('Threshold:')), fieldThreshold, btnApplyThr, btnOtsu,
@@ -1524,11 +1963,15 @@ class PhenotypeCallerPanel {
                     new Separator(javafx.geometry.Orientation.VERTICAL), cbAdjustDisplay, cbOutline)
             thrBox.setAlignment(Pos.CENTER_LEFT)
 
-            def negBox = new HBox(6, new Label(tr('Negative class:')), fieldNegative)
+            def negBox = new HBox(6, new Label(tr('Negative class:')), fieldNegative,
+                    new Separator(javafx.geometry.Orientation.VERTICAL), cbKeepOther)
             negBox.setAlignment(Pos.CENTER_LEFT)
 
-            def actions = new HBox(8, btnPreview, btnApply)
+            def actions = new HBox(8, btnPreview, btnApply, new Separator(javafx.geometry.Orientation.VERTICAL), btnApplyOthers)
             actions.setAlignment(Pos.CENTER_LEFT)
+
+            def fileBox = new HBox(8, btnSaveThr, btnLoadThr)
+            fileBox.setAlignment(Pos.CENTER_LEFT)
 
             def root = new VBox(10)
             root.setPadding(new Insets(12))
@@ -1536,6 +1979,8 @@ class PhenotypeCallerPanel {
                     new Label(tr('%s cells   ·   %s markers detected from the image channels   ·   compartments available: %s',
                             detections.size(), rows.size(), compartmentsPresent.collect { tr(it) }.join(', '))),
                     table,
+                    fileBox,
+                    labelFile,
                     thrBox,
                     chart,
                     new Label(tr('Drag the threshold line on the chart. Outlines follow the cells in the current view while you drag; counts, the table and the rest of the slide update when you release. With the preview switches ticked, only DAPI and this marker are shown, everything below the threshold is blacked out, and passing cells are outlined.')),

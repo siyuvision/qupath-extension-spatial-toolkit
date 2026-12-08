@@ -49,6 +49,7 @@ import javafx.scene.control.ContentDisplay
 import javafx.scene.control.ContextMenu
 import javafx.scene.control.Dialog
 import javafx.scene.control.Label
+import javafx.scene.control.ListCell
 import javafx.scene.control.MenuItem
 import javafx.scene.control.SelectionMode
 import javafx.scene.control.Separator
@@ -215,10 +216,17 @@ class Zh {
         'On the image: all %s classes (%s cells).': '图上显示全部 %s 个分类（%s 个细胞）。',
         'All cells in scope': '范围内全部细胞',
         'Cells:': '细胞：',
-        'Plot all cells in scope, the cells positive or negative for one marker (Phenotype Caller threshold), or the cells of a saved gate. A gate drawn while a population is shown is nested in it.':
-                '画范围内的全部细胞、某个 marker 阳性或阴性的细胞（按表型判定的阈值），或某个已保存门里的细胞。在显示某一群细胞时画的新门，会嵌套在这一群之下。',
-        'Cells above this marker\'s threshold': '高于这个 marker 阈值的细胞（阳性）',
-        'Cells not above this marker\'s threshold': '不高于这个 marker 阈值的细胞（阴性）',
+        'Plot all cells in scope, or one group of them: the cells positive or negative for a marker (Phenotype caller threshold), the cells with or without a class (such as Tumor from a QuPath object classifier), or the cells of a saved gate. A gate drawn while a group is shown is nested in it.':
+                '画范围内的全部细胞，或其中一群：某个 marker 阳性或阴性的细胞（按表型判定的阈值）、带或不带某个分类的细胞（比如 QuPath 对象分类器分出的 Tumor），或某个已保存门里的细胞。在显示某一群细胞时画的新门，会嵌套在这一群之下。',
+        'Markers (Phenotype caller)': '标记物（表型判定）',
+        'Classes': '分类',
+        'Saved gates': '已保存的门',
+        '+ : cells whose class includes %s': '+：分类中含有 %s 的细胞',
+        '− : cells whose class does not include %s (unclassified cells included)': '−：分类中不含 %s 的细胞（包括未分类的细胞）',
+        '+ : cells above the %s threshold set in the Phenotype caller': '+：高于表型判定中 %s 阈值的细胞（阳性）',
+        '− : cells not above the %s threshold (cells without a value are left out)': '−：不高于 %s 阈值的细胞（阴性；没有该测量值的细胞不计入）',
+        'Gate \'%s\' is inside %s, but no cell carries the class %s now. Run the classifier again (with Keep other classes ticked in the Phenotype caller), or delete and redraw the gate.':
+                '门“%s”画在 %s 里，但现在没有细胞带 %s 这个分类。请重新运行分类器（并在表型判定中勾选“保留其他分类”），或删除这个门后重画。',
         'Gate %s: %s cells plotted': '门 %s：已绘制 %s 个细胞',
         'No gate drawn: the table lists all %s cells in scope. Left-drag on the plot to draw a gate.':
                 '还没有画门：表格列出范围内全部 %s 个细胞。在图上按住左键拖动即可画门。',
@@ -731,6 +739,40 @@ class SwatchCell extends TableCell<List, String> {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// An entry of the "Cells:" list: group titles are greyed and cannot be picked,
+// the entries under them are set in. The closed box shows the plain text.
+// ---------------------------------------------------------------------------
+
+class ShowInCell extends ListCell<String> {
+
+    private final Closure textOf
+    private final Closure kindOf
+    private final boolean inList
+
+    /** textOf(item): what is shown; kindOf(item): "title", "plain" (stands alone) or "entry". */
+    ShowInCell(Closure textOf, Closure kindOf, boolean inList) {
+        this.textOf = textOf
+        this.kindOf = kindOf
+        this.inList = inList
+    }
+
+    @Override
+    protected void updateItem(String item, boolean empty) {
+        super.updateItem(item, empty)
+        setText(empty ? null : (String) textOf.call(item))
+        String kind = empty ? 'plain' : (String) kindOf.call(item)
+        setDisable(inList && kind == 'title')
+        if (!inList || kind == 'plain')
+            setStyle('')
+        else if (kind == 'title')
+            setStyle('-fx-text-fill: #777; -fx-font-weight: bold; -fx-padding: 4 4 1 4;')
+        else
+            setStyle('-fx-padding: 2 4 2 18;')
+    }
+}
+
 class PhenotypeViewerPanel {
 
     private static final PANEL_TITLE = 'Phenotype viewer'
@@ -962,11 +1004,18 @@ class PhenotypeViewerPanel {
         // ---------------------------------------------------------------------------
 
         def popKey = { String marker, boolean positive -> 'M:' + (positive ? '+' : '-') + ':' + marker }
-        def isPopKey = { String key -> key != null && key.length() >= 5 && key.startsWith('M:') && key.substring(3, 4) == ':' }
+        // Class populations: the cells whose class carries a name that is neither a
+        // marker nor a gate, such as "Tumor" from a QuPath object classifier, or not.
+        // A class name holds no ":", so "C:+:Tumor" cannot clash with anything either.
+        def classKey = { String name, boolean positive -> 'C:' + (positive ? '+' : '-') + ':' + name }
+        def isPopKey = { String key ->
+            key != null && key.length() >= 5 && (key.startsWith('M:') || key.startsWith('C:')) && key.substring(3, 4) == ':'
+        }
+        def isClassKey = { String key -> isPopKey(key) && key.startsWith('C:') }
 
         /** [marker, positive, measurement, threshold] for a usable population key, else null. */
         def markerPop = { String key ->
-            if (!isPopKey(key))
+            if (!isPopKey(key) || isClassKey(key))
                 return null
             String m = key.substring(4)
             def info = markers[m]
@@ -975,7 +1024,55 @@ class PhenotypeViewerPanel {
             return [marker: m, positive: key.substring(2, 3) == '+', measurement: info.measurement, threshold: info.threshold]
         }
 
-        /** "CD8+" or "CD8-", whether or not the population can be used now. */
+        /**
+         * Class names on the cells that are neither a marker nor a gate: what a
+         * classifier left. Read from the cells by scanClasses, not on every call.
+         */
+        state.classNames = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER)
+        // The caller's negative class ("no marker positive") is the caller's, not a classifier's
+        def callerNegatives = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER)
+        if (phenoSettings['negativeClass']) callerNegatives.add(phenoSettings['negativeClass'] as String)
+        (phenoSettings['negativesUsed'] ?: '').split('\u001D').each { if (it) callerNegatives.add(it) }
+        def scanClasses = {
+            def seen = new HashSet<PathClass>()
+            def names = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER)
+            for (PathObject det : detections) {
+                def pc = det.getPathClass()
+                if (pc != null && seen.add(pc))
+                    names.addAll(PathClassTools.splitNames(pc))
+            }
+            names.removeAll(markers.keySet())
+            names.removeAll(channels.findAll { it != null })
+            names.removeAll(state.gates.keySet())
+            names.removeAll(callerNegatives)
+            boolean changed = names != state.classNames
+            // Replaced, not refilled: the gate check reads it on another thread
+            state.classNames = names
+            return changed
+        }
+        scanClasses()
+
+        /** [name, positive] for a class population whose name the cells still carry, else null. */
+        def classPop = { String key ->
+            if (!isClassKey(key))
+                return null
+            String name = key.substring(4)
+            return (state.classNames as Set<String>).contains(name) ? [name: name, positive: key.substring(2, 3) == '+'] : null
+        }
+
+        /** Any population that can be used now: [kind, name, positive], else null. */
+        def popInfo = { String key ->
+            def mp = markerPop(key)
+            if (mp != null) return [kind: 'marker', name: mp.marker, positive: mp.positive]
+            def cp = classPop(key)
+            if (cp != null) return [kind: 'class', name: cp.name, positive: cp.positive]
+            return null
+        }
+        def popKeyOf = { Map info, boolean positive ->
+            info.kind == 'class' ? classKey(info.name as String, positive) : popKey(info.name as String, positive)
+        }
+
+        /** "CD8+" or "Tumor-", whether or not the population can be used now. */
         def popLabel = { String key ->
             return isPopKey(key) ? key.substring(4) + (key.substring(2, 3) == '+' ? '+' : '-') : key
         }
@@ -983,8 +1080,31 @@ class PhenotypeViewerPanel {
         /**
          * Cells of the context in a marker population, by the caller's own rule
          * "value > threshold". A cell without a value is in neither population.
+         * A class population: the cells whose class carries the name, or not
+         * (unclassified cells included). Read afresh, as classes can change.
          */
         def markerCellsIn = { Map ctx, String key ->
+            def cp = classPop(key)
+            if (cp != null) {
+                String name = cp.name
+                boolean positive = cp.positive
+                def known = new HashMap<PathClass, Boolean>()
+                def out = new LinkedHashSet<PathObject>()
+                for (PathObject c : ctx.cells as List<PathObject>) {
+                    def pc = c.getPathClass()
+                    boolean has = false
+                    if (pc != null) {
+                        Boolean hit = known.get(pc)
+                        if (hit == null) {
+                            hit = PathClassTools.splitNames(pc).any { it.equalsIgnoreCase(name) }
+                            known.put(pc, hit)
+                        }
+                        has = hit.booleanValue()
+                    }
+                    if (has == positive) out.add(c)
+                }
+                return out
+            }
             def mp = markerPop(key)
             if (mp == null) return null
             def cacheKey = 'pop\u001F' + key
@@ -1023,7 +1143,7 @@ class PhenotypeViewerPanel {
                 String p = cur.parent
                 if (!p) break
                 if (isPopKey(p)) {
-                    if (markerPop(p) == null) missing = [of: cur, parent: p, marker: true]
+                    if (popInfo(p) == null) missing = [of: cur, parent: p, marker: true]
                     else top = p
                     break
                 }
@@ -1153,7 +1273,8 @@ class PhenotypeViewerPanel {
             if (name.equalsIgnoreCase(CURRENT_GATE) || name.equalsIgnoreCase(tr(CURRENT_GATE)))
                 return tr('\'%s\' is reserved.', tr(CURRENT_GATE))
             // "CD8+" and "CD8-" are how the marker populations are listed
-            if (markers.keySet().any { name.equalsIgnoreCase(it + '+') || name.equalsIgnoreCase(it + '-') })
+            // and "Tumor+" and "Tumor-" the class populations
+            if ((markers.keySet() + (state.classNames as Set<String>)).any { name.equalsIgnoreCase(it + '+') || name.equalsIgnoreCase(it + '-') })
                 return tr('\'%s\' is reserved.', name)
             if (markers.keySet().any { it.equalsIgnoreCase(name) } || channels.any { it?.equalsIgnoreCase(name) })
                 return tr('\'%s\' is a marker. Pick a name that is not a marker or channel.', name)
@@ -1211,10 +1332,13 @@ class PhenotypeViewerPanel {
                 CellGate of = rc.missing.of as CellGate
                 String ofName = of.name ?: tr('current drawing')
                 String p = rc.missing.parent
-                out.add(rc.missing.marker
-                        ? tr('Gate \'%s\' is inside %s, but %s has no threshold now. Set it in the Phenotype caller, or delete and redraw the gate.',
+                out.add(!rc.missing.marker
+                        ? tr('Parent gate \'%s\' no longer exists. Delete and redraw \'%s\'.', p, ofName)
+                        : isClassKey(p)
+                        ? tr('Gate \'%s\' is inside %s, but no cell carries the class %s now. Run the classifier again (with Keep other classes ticked in the Phenotype caller), or delete and redraw the gate.',
                         ofName, popLabel(p), p.substring(4))
-                        : tr('Parent gate \'%s\' no longer exists. Delete and redraw \'%s\'.', p, ofName))
+                        : tr('Gate \'%s\' is inside %s, but %s has no threshold now. Set it in the Phenotype caller, or delete and redraw the gate.',
+                        ofName, popLabel(p), p.substring(4)))
             }
             // The axes of the gate and of every gate above it
             int total = (ctx.cells as List).size()
@@ -1486,53 +1610,85 @@ class PhenotypeViewerPanel {
             def btnResetView = new Button(tr('Reset zoom'))
 
             // Which cells the plot shows: every cell in scope, the cells positive or
-            // negative for one marker, or one saved gate's cells. Gates drawn while a
-            // population is shown are nested in it.
+            // negative for one marker, the cells with or without one class, or one
+            // saved gate's cells. Gates drawn while a population is shown are nested in it.
             def comboShowIn = new ComboBox<String>()
-            comboShowIn.setTooltip(new Tooltip(tr('Plot all cells in scope, the cells positive or negative for one marker (Phenotype Caller threshold), or the cells of a saved gate. A gate drawn while a population is shown is nested in it.')))
-            // Positive or negative, for the marker population in the list
+            // Three groups with their titles: room for them without scrolling
+            comboShowIn.setVisibleRowCount(16)
+            comboShowIn.setTooltip(new Tooltip(tr('Plot all cells in scope, or one group of them: the cells positive or negative for a marker (Phenotype caller threshold), the cells with or without a class (such as Tumor from a QuPath object classifier), or the cells of a saved gate. A gate drawn while a group is shown is nested in it.')))
+            // Group titles in the list: shown, never picked. A key holding ":" cannot
+            // be a gate name, and "H:" is neither a marker nor a class population.
+            def HEADERS = ['H:Markers': 'Markers (Phenotype caller)', 'H:Classes': 'Classes', 'H:Gates': 'Saved gates']
+            def isHeader = { String s -> s != null && HEADERS.containsKey(s) }
+            // Positive or negative, for the marker or class population in the list
             def signGroup = new ToggleGroup()
             def tbPositive = new ToggleButton('+')
             def tbNegative = new ToggleButton('−')
             tbPositive.setToggleGroup(signGroup)
             tbNegative.setToggleGroup(signGroup)
-            tbPositive.setTooltip(new Tooltip(tr('Cells above this marker\'s threshold')))
-            tbNegative.setTooltip(new Tooltip(tr('Cells not above this marker\'s threshold')))
+            def tipPositive = new Tooltip()
+            def tipNegative = new Tooltip()
+            tbPositive.setTooltip(tipPositive)
+            tbNegative.setTooltip(tipNegative)
             signGroup.selectedToggleProperty().addListener({ o, was, now -> if (now == null) was.setSelected(true) })
             def signBox = new HBox(0, tbPositive, tbNegative)
             def gatePath = { String name ->
-                if (markerPop(name) != null) return popLabel(name)
+                if (isPopKey(name)) return popLabel(name)
                 def g = state.gates[name]
                 if (g == null) return name
                 def chain = gateChain(g)
                 def names = new ArrayList<String>(chain*.name)
                 String topParent = (chain[0] as CellGate).parent
-                if (markerPop(topParent) != null) names.add(0, popLabel(topParent))
+                if (isPopKey(topParent)) names.add(0, popLabel(topParent))
                 return names.join(' › ')
             }
-            comboShowIn.setConverter([toString: { String s -> s == null ? '' : (s == ALL_CELLS ? tr(ALL_CELLS) : gatePath(s)) },
-                                      fromString: { String s -> s }] as javafx.util.StringConverter<String>)
-            // The + / − pair is only there while a marker population is on screen
+            def showInText = { String s ->
+                s == null ? '' : s == ALL_CELLS ? tr(ALL_CELLS) : isHeader(s) ? tr(HEADERS[s] as String) : gatePath(s)
+            }
+            comboShowIn.setConverter([toString: showInText, fromString: { String s -> s }] as javafx.util.StringConverter<String>)
+            // Titles are greyed and cannot be clicked; the entries under them are set in
+            // ("All cells in scope" stands alone, level with the titles)
+            def showInKind = { String s -> isHeader(s) ? 'title' : s == ALL_CELLS ? 'plain' : 'entry' }
+            comboShowIn.setCellFactory({ lv -> new ShowInCell(showInText, showInKind, true) } as javafx.util.Callback)
+            comboShowIn.setButtonCell(new ShowInCell(showInText, showInKind, false))
+            // The + / − pair is there while a marker or class population is on screen;
+            // hovering says what each side means for that kind
             def syncSign = {
                 boolean was = state.restoring
                 state.restoring = true
-                def now = markerPop(state.showIn)
+                def now = popInfo(state.showIn)
                 signBox.setVisible(now != null)
                 signBox.setManaged(now != null)
-                if (now != null)
+                if (now != null) {
                     (now.positive ? tbPositive : tbNegative).setSelected(true)
+                    if (now.kind == 'class') {
+                        tipPositive.setText(tr('+ : cells whose class includes %s', now.name))
+                        tipNegative.setText(tr('− : cells whose class does not include %s (unclassified cells included)', now.name))
+                    } else {
+                        tipPositive.setText(tr('+ : cells above the %s threshold set in the Phenotype caller', now.name))
+                        tipNegative.setText(tr('− : cells not above the %s threshold (cells without a value are left out)', now.name))
+                    }
+                }
                 state.restoring = was
             }
             def refreshShowIn = {
                 boolean was = state.restoring
                 state.restoring = true
-                // One entry per marker with a threshold; it reads CD8- instead of CD8+
-                // while the negative side is the one on screen
-                def cur = markerPop(state.showIn)
+                scanClasses()
+                // One entry per marker with a threshold, and per class; it reads CD8-
+                // instead of CD8+ while the negative side is the one on screen
+                def cur = popInfo(state.showIn)
                 def pops = markers.keySet().findAll { markerPop(popKey(it as String, true)) != null }.collect { String m ->
-                    popKey(m, !(cur != null && cur.marker == m && !cur.positive))
+                    popKey(m, !(cur != null && cur.kind == 'marker' && cur.name == m && !cur.positive))
                 }
-                def items = [ALL_CELLS] + pops + (state.gates.keySet() as List)
+                def classPops = (state.classNames as Set<String>).collect { String c ->
+                    classKey(c, !(cur != null && cur.kind == 'class' && c.equalsIgnoreCase(cur.name as String) && !cur.positive))
+                }
+                def gateNames = state.gates.keySet() as List
+                def items = [ALL_CELLS]
+                if (!pops.isEmpty()) items += ['H:Markers'] + pops
+                if (!classPops.isEmpty()) items += ['H:Classes'] + classPops
+                if (!gateNames.isEmpty()) items += ['H:Gates'] + gateNames
                 comboShowIn.getItems().setAll(items)
                 comboShowIn.setValue(state.showIn != null && items.contains(state.showIn) ? state.showIn : ALL_CELLS)
                 state.showIn = comboShowIn.getValue() == ALL_CELLS ? null : comboShowIn.getValue()
@@ -1699,7 +1855,7 @@ class PhenotypeViewerPanel {
                 state.plot = [axes: ax, data: d, col: col, order: order, tX: tX, tY: tY, quad: [pp, pn, np, nn]]
                 int drawn = Math.min(n, MAX_DRAWN)
                 String plotted = keep == null ? tr('%s cells plotted', n)
-                        : markerPop(state.showIn) != null ? tr('%s: %s cells plotted', gatePath(state.showIn), n)
+                        : popInfo(state.showIn) != null ? tr('%s: %s cells plotted', gatePath(state.showIn), n)
                         : tr('Gate %s: %s cells plotted', gatePath(state.showIn), n)
                 labelStatus.setText(plotted +
                         (d.excluded > 0 ? tr(', %s left out for a missing value', d.excluded) : '') +
@@ -2071,6 +2227,8 @@ class PhenotypeViewerPanel {
 
             def requestGateCheck = {
                 long generation = checkGeneration.incrementAndGet()
+                // A gate inside a class population needs to know which classes the cells carry now
+                scanClasses()
                 def gates = new LinkedHashMap<String, CellGate>(state.gates as Map<String, CellGate>)
                 if (gates.isEmpty()) {
                     state.gateStatus = new LinkedHashMap<String, Map>()
@@ -2473,7 +2631,7 @@ class PhenotypeViewerPanel {
                 def g = activeGate()
                 if (g != null && state.active != null) {
                     // The population it was drawn in; one that no longer exists counts as all cells
-                    String home = g.parent != null && (state.gates.containsKey(g.parent) || markerPop(g.parent) != null) ? g.parent : null
+                    String home = g.parent != null && (state.gates.containsKey(g.parent) || popInfo(g.parent) != null) ? g.parent : null
                     if (home != state.showIn) {
                         state.showIn = home
                         refreshShowIn()
@@ -2511,6 +2669,11 @@ class PhenotypeViewerPanel {
             axesChangedRef.run = axesChanged
             comboShowIn.valueProperty().addListener({ o, a, b ->
                 if (state.restoring || b == null) return
+                // A group title reached with the arrow keys: stay where we were
+                if (isHeader(b)) {
+                    Platform.runLater { refreshShowIn() }
+                    return
+                }
                 state.showIn = b == ALL_CELLS ? null : b
                 syncSign()
                 axesChanged(true)
@@ -2518,13 +2681,15 @@ class PhenotypeViewerPanel {
                 // once the combo box has finished with this change
                 Platform.runLater { refreshShowIn() }
             })
-            // + / −: the other side of the marker population on screen
+            // Classes a classifier added since the list was filled show up when it opens
+            comboShowIn.setOnShowing({ e -> if (scanClasses()) refreshShowIn() })
+            // + / −: the other side of the marker or class population on screen
             signGroup.selectedToggleProperty().addListener({ o, was, now ->
                 if (state.restoring || now == null) return
-                def cur = markerPop(state.showIn)
+                def cur = popInfo(state.showIn)
                 boolean positive = now.is(tbPositive)
                 if (cur == null || cur.positive == positive) return
-                state.showIn = popKey(cur.marker as String, positive)
+                state.showIn = popKeyOf(cur, positive)
                 refreshShowIn()
                 axesChanged(true)
             })
@@ -2642,6 +2807,7 @@ class PhenotypeViewerPanel {
              * gate and the number of nested gates written, or null if nothing was.
              */
             def updateGate = { CellGate g ->
+                scanClasses()
                 def ctx = wholeContext()
                 def st = gateStatusIn(ctx, g)
                 if (!(st.blocks as List).isEmpty()) {
@@ -2818,6 +2984,7 @@ class PhenotypeViewerPanel {
                 if (name == null) return
                 CellGate g = state.gates[name] as CellGate
                 // Like the gate's measurements, on every cell of the image
+                scanClasses()
                 def ctx = wholeContext()
                 def blocks = gateBlocks(ctx, g)
                 if (!blocks.isEmpty()) {
