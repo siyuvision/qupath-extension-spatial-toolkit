@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.5.6
+
+- InstanSeg 增加 Apple Silicon 的 MPS 加速（[#1](https://github.com/siyuvision/qupath-extension-spatial-toolkit/issues/1)）。QuPath 的 PyTorch 能在 MPS 上创建并读回张量时，推理设备下拉框才会提供 Apple MPS。
+- 推理设备下拉框同时支持 CPU 和可用的 NVIDIA CUDA。分割日志记录所选设备。选用 MPS 后，模型加载失败或没有任何分块完成时会显示错误，可手动切换 CPU 重试。
+
 ## 0.5.5
 
 表型判定：

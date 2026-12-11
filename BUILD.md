@@ -117,9 +117,13 @@ GUI 验证使用独立文件名的候选 JAR；不要重建、覆盖已被运行
 
 注意 `relocate` 是打包时做的，**源码里必须 import 原包名** `qupath.ext.instanseg.core.*`，写成 shaded 包名反而编译不过。
 
+### InstanSeg 推理设备回归
+
+运行 `tools/instanseg_device_smoke.groovy`，classpath 放入 QuPath 0.7.0 的 `app/*` 和本次构建的 JAR。脚本在无原生 PyTorch 的情况下检查 MPS、CUDA 和 CPU 的探测分支。Apple Silicon 实测步骤见 [验证记录](RELEASE_VALIDATION.md#apple-silicon-真机待验证)。
+
 ### Windows 上 PyTorch 引擎加载不了
 
-症状：Use GPU 是灰的，点 Segment 报 `Failed to load PyTorch native library` 或
+症状：推理设备里只有 CPU，点 Segment 报 `Failed to load PyTorch native library` 或
 `Can't find dependent libraries`。
 
 原因不是缺文件。DJL 用绝对路径加载 `torch_cuda.dll`，但这个 dll 要从同目录再引入

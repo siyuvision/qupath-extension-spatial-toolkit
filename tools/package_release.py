@@ -56,8 +56,6 @@ def main():
                           for p in source_paths if p.is_file()},
         'jar': target.name, 'jar_bytes': target.stat().st_size,
         'jar_sha256': digest(target),
-        'baseline_jar_sha256': 'eb2909dc7f6e5b26cd073cf3ebe9b77a1a964a710648c454c845e21da0cededd',
-        'note': 'Working tree snapshot, not a clean tagged commit. Source hashes identify this build.'
     }
     (folder / 'build-info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
     sums = [f'{digest(p)}  {p.name}' for p in sorted(folder.iterdir()) if p.is_file()]

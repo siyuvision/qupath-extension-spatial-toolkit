@@ -123,13 +123,13 @@ class Lang {
             'Fluorescence — nuclei and cells (best for multiplex)': '荧光 — 细胞核和细胞（多重荧光首选）',
             'Brightfield — nuclei (H&E / IHC)': '明场 — 细胞核（H&E / IHC）',
             'Single channel — nuclei only': '单通道 — 仅细胞核',
-            'Use GPU': '使用 GPU',
+            'Inference device': '推理设备',
             'Measure intensities after segmenting': '分割后测量强度',
             'Nuclei only (no cell boundaries)': '仅细胞核（不生成细胞边界）',
             'Random colour per cell (only to tell neighbours apart, not a classification)':
                     '每个细胞随机颜色（只为看清相邻细胞，不代表分类）',
             'Inference device: checking…': '推理设备：检测中…',
-            'Inference device: %s': '推理设备：%s',
+            'PyTorch could not verify a tensor on Apple MPS.': 'PyTorch 无法验证 Apple MPS 上的张量。',
             'Segment selected region': '分割选中区域',
             'Engine unavailable: %s': '引擎不可用：%s',
             'If CPU does not work either, open the QuPath menu Extensions > Deep Java Library and click Check / Download.':
@@ -148,10 +148,10 @@ class Lang {
             'Detected %s, but some tiles failed': '检出 %s 个，但有分块失败',
             'Step 4/4 — Finished, with problems': 'Step 4/4 — 结束，但不正常',
             '  %s tiles, %s failed, %s objects detected': '  分块 %s 个，其中 %s 个失败，检出 %s 个对象',
-            '  Failed tiles are most often out of GPU memory, especially when QuPath already uses some of it.':
-                    '  分块失败最常见的原因是显存不足，尤其是 QuPath 已经占用了显存的时候。',
-            '  Options: untick Use GPU to run on the CPU (slower but steady), or reduce the tile size from %s.':
-                    '  可以：取消"使用 GPU"改用 CPU（慢一些但稳），或把分块大小从 %s 调小。',
+            '  See the QuPath log for the tile errors. Try reducing the tile size from %s.':
+                    '  请在 QuPath 日志中查看分块错误，可尝试把分块大小从 %s 调小。',
+            '  To retry on the CPU, select CPU in the inference device menu.':
+                    '  如需用 CPU 重试，请在推理设备菜单中选择 CPU。',
             '  The model ran but found nothing; usually the channels or the model are wrong:':
                     '  模型跑完了但什么都没找到，通常是通道选错或模型不对：',
             '    · multiplex fluorescence needs the Fluorescence model, with the nuclear channel selected':
@@ -167,11 +167,14 @@ class Lang {
             'Intensities not measured. The Phenotype caller needs them; Measure existing cells in the Cellpose bridge can add them.':
                     '未测强度。表型判定需要强度，可用 Cellpose bridge 的"测量已有细胞"补上。',
             'Failed': '失败',
+            'Apple MPS run failed': 'Apple MPS 运行失败',
+            'InstanSeg did not complete any tiles on Apple MPS. See the QuPath log for details.':
+                    'InstanSeg 未能在 Apple MPS 上完成任何分块，请查看 QuPath 日志。',
             'Error: %s': '错误：%s',
             'The PyTorch native library failed to load. Open the QuPath menu Extensions > Deep Java Library and click Check / Download.':
                     'PyTorch 原生库加载失败。去 QuPath 菜单 Extensions > Deep Java Library 点 Check / Download。',
-            'If GPU memory runs out, reduce the tile size or untick Use GPU to run on the CPU.':
-                    '显存不足时可以调小分块大小，或取消"使用 GPU"改用 CPU。',
+            'If GPU memory runs out, reduce the tile size or choose CPU as the inference device.':
+                    '显存不足时可以调小分块大小，或将推理设备切换为 CPU。',
             'Model': '模型',
             'Channels': '通道',
             'Tile size': '分块大小',
@@ -187,7 +190,6 @@ class Lang {
                     'DJL 还没有下载 PyTorch 原生库。去 QuPath 菜单 Extensions > Deep Java Library 点 Check / Download。',
             'Could not change the DLL search path: %s': '无法调整 DLL 搜索路径：%s',
             'Engine unavailable — %s': '引擎不可用 — %s',
-            'PyTorch %s, %s GPU(s) available': 'PyTorch %s，GPU %s 个可用',
-            'PyTorch %s, CPU only': 'PyTorch %s，仅 CPU',
+            'PyTorch %s — available: %s': 'PyTorch %s — 可用设备：%s',
     ]
 }

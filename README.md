@@ -12,7 +12,7 @@ A QuPath 0.7 extension for spatial analysis of multiplex immunofluorescence (mIF
 
 | Step | Tool | What you get |
 |---|---|---|
-| 1. Segmentation | **InstanSeg** | Nuclei and cell outlines with intensity measurements, on a selected region or the whole image, CPU or GPU |
+| 1. Segmentation | **InstanSeg** | Nuclei and cell outlines with intensity measurements, on a selected region or the whole image, CPU, NVIDIA CUDA, or Apple MPS |
 | | **Cellpose** (optional) | Run your own Cellpose model. Your Python environments are found and checked for you |
 | 2. Phenotyping | **Phenotype caller** | One threshold per marker, set on a live histogram (drag the line, positive cells are outlined on the image). Compound classes such as `CD8: PD1`. Save and load threshold sets, apply them to other images in the project. Keeps classes from a QuPath object classifier (`Tumor: CD8`) |
 | | **Phenotype viewer** | Flow-cytometry style scatter of two markers (or UMAP) with the thresholds and quadrant counts. Look at all cells, a marker population (`CD8+`), a class (`Tumor+`) or a saved gate. Draw nested gates; gated cells are written as measurements QuPath counts and exports |
@@ -34,6 +34,8 @@ Results stay on the image: classes, measurements and saved result layers (neares
 Requires **QuPath 0.7.0**.
 
 The first segmentation downloads the InstanSeg model (about 15 MB) and the PyTorch runtime (about 200 MB on CPU, more with CUDA). This happens once.
+
+On an Apple Silicon Mac, run the native Apple Silicon build of QuPath and choose **Apple MPS** under **Inference device** in the InstanSeg panel. The option appears when QuPath's PyTorch runtime can allocate and read a tensor on MPS. Try a small region first. You can select **CPU** to retry if a model or tile fails on MPS.
 
 ## Quick start
 

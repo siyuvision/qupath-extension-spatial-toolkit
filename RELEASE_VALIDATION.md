@@ -1,3 +1,26 @@
+# 0.5.6 验证记录
+
+环境为 Windows、QuPath 0.7.0、JDK 25、DJL 0.36.0、PyTorch 2.7.1 和 NVIDIA GeForce RTX 4090。界面验证使用独立 QuPath 实例、候选 JAR、合成荧光图及独立偏好设置。
+
+| 检查 | 结果 |
+|---|---|
+| 构建 | Gradle 的 `build shadowJar` 成功。Gradle 无内置测试源码。 |
+| 新增回归 | `tools/instanseg_device_smoke.groovy` 通过。覆盖 MPS 张量分配成功、后端返回 CPU、分配失败，及 CUDA / CPU 的独立探测。 |
+| 菜单与界面 | QuPath 自动加载候选 JAR 0.5.6。由 `Extensions → Spatial Toolkit → 1. Segment cells (InstanSeg, no Python)` 进入面板，Windows 默认选择 NVIDIA CUDA，只提供 CPU 和 NVIDIA CUDA。中文显示「推理设备」。 |
+| 实际推理 | 荧光模型 `fluorescence_nuclei_and_cells` 0.1.1。CPU 和 CUDA 各完成一个分块，分别检出并测量 144 个对象。 |
+| MPS 失败提示 | 在隔离实例里模拟面板已选 MPS，再调用 Windows 上实际不可用的 MPS 后端。面板显示 Apple MPS 运行失败和手动选 CPU 的提示。 |
+| 现有检查 | 六个面板同步一致，脚本的 i18n 和 lint 通过。旧 `release_smoke.groovy` 在 v0.5.5 和 v0.5.6 上均因测试脚本缺少 `tr()` 失败。在临时测试副本补足翻译函数后，范围、导出和六个面板类的检查通过。 |
+
+## Apple Silicon 真机待验证
+
+1. 在 Apple Silicon Mac 上安装 QuPath 0.7.0 的 Apple Silicon 版及此 JAR。打开一张已校准像素尺寸的荧光图，圈一个小区域。
+2. 从 Spatial Toolkit 打开 InstanSeg，等设备检测完成。在「推理设备」选 Apple MPS，运行默认荧光模型。核对日志标明 Apple MPS、至少一个分块成功，以及预期的细胞和测量结果。
+3. 在同一标注上用 CPU 再跑一次。若 MPS 失败，记录 QuPath 日志中的 PyTorch 错误、macOS 版本和芯片型号，并确认面板提示手动切换 CPU。
+
+MPS 上的模型推理、实际耗时和整张图处理仍待 Apple Silicon 真机验证。默认荧光模型采用上游修复过 MPS 问题的 0.1.1 版。[InstanSeg 预训练模型 0.1.1 发布说明](https://github.com/instanseg/instanseg/releases/tag/instanseg_models_v0.1.1)
+
+---
+
 # 0.5.5 验证记录
 
 表型判定：阈值保存 / 载入、套用到其他图像、`Keep other classes`；表型查看器：`Cells` 下拉框的分类组；联系方式窗口。

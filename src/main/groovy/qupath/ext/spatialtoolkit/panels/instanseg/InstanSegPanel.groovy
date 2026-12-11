@@ -44,6 +44,7 @@ import java.nio.file.Path
 import qupath.ext.instanseg.core.InstanSeg
 import qupath.ext.instanseg.core.InstanSegModel
 import qupath.ext.spatialtoolkit.DjlSupport
+import qupath.ext.spatialtoolkit.DjlSupport.InferenceDevice
 import qupath.ext.spatialtoolkit.Lang
 import qupath.fx.dialogs.Dialogs
 import qupath.lib.gui.QuPathGUI
@@ -132,12 +133,8 @@ class InstanSegPanel {
                 Math.min(4, Runtime.getRuntime().availableProcessors()), 1))
         spinThreads.setPrefWidth(90)
 
-        // Left enabled and unresolved for now: loading the engine can take a
-        // moment and must not block the panel from opening. A background probe
-        // settles it, and the run falls back to CPU if no GPU turns up.
-        def cbGpu = new CheckBox(Lang.t('Use GPU'))
-        cbGpu.setSelected(true)
-        cbGpu.setDisable(true)
+        def comboDevice = new ComboBox<InferenceDevice>()
+        comboDevice.setDisable(true)
         def cbMeasure = new CheckBox(Lang.t('Measure intensities after segmenting'))
         cbMeasure.setSelected(true)
         def cbNucleusOnly = new CheckBox(Lang.t('Nuclei only (no cell boundaries)'))
@@ -168,18 +165,21 @@ class InstanSegPanel {
 
         def btnRun = new Button(Lang.t('Segment selected region'))
         btnRun.setMaxWidth(Double.MAX_VALUE)
+        btnRun.setDisable(true)
 
         // Settle the engine off the UI thread. Loading the native libraries
         // takes a few seconds the first time, and doing it inline would make the
         // panel look frozen on open.
         def probe = {
-            String text = DjlSupport.describe()
-            int gpus = DjlSupport.gpuCount()
+            def devices = DjlSupport.availableDevices()
+            String text = DjlSupport.describe(devices)
             String reason = DjlSupport.failureReason()
             Platform.runLater {
-                labelDevice.setText(Lang.t('Inference device: %s', text))
-                cbGpu.setDisable(gpus == 0)
-                cbGpu.setSelected(gpus > 0)
+                labelDevice.setText(text)
+                comboDevice.getItems().setAll(devices)
+                comboDevice.setValue(devices.contains(InferenceDevice.CUDA) ? InferenceDevice.CUDA : InferenceDevice.CPU)
+                comboDevice.setDisable(false)
+                btnRun.setDisable(false)
                 if (reason != null) {
                     log.appendText(Lang.t('Engine unavailable: %s', reason) + '\n')
                     log.appendText(Lang.t('If CPU does not work either, open the QuPath menu Extensions > Deep Java Library and click Check / Download.') + '\n')
@@ -226,6 +226,7 @@ class InstanSegPanel {
             }
 
             btnRun.setDisable(true)
+            comboDevice.setDisable(true)
             log.clear()
 
             // A plain thread with closures, deliberately not an anonymous Task
@@ -233,7 +234,7 @@ class InstanSegPanel {
             // a static method so that it expects an enclosing instance, and
             // there is none, so it throws ClassCastException at run time saying
             // a Class cannot be cast to this panel.
-            boolean useGpu = cbGpu.isSelected()
+            InferenceDevice device = comboDevice.getValue()
             boolean measure = cbMeasure.isSelected()
             boolean nucleusOnly = cbNucleusOnly.isSelected()
             boolean randomColors = cbRandomColors.isSelected()
@@ -259,7 +260,8 @@ class InstanSegPanel {
                     setStatus(Lang.t('Checking the PyTorch engine…'))
                     if (!DjlSupport.ensureEngine())
                         throw new IllegalStateException(DjlSupport.failureReason())
-                    say("  ${DjlSupport.describe()}")
+                    if (device == InferenceDevice.MPS)
+                        DjlSupport.verifyMps()
 
                     say(Lang.t('Step 2/4 — Preparing model %s', spec.name))
                     setStatus(Lang.t('Checking the model…'))
@@ -272,13 +274,12 @@ class InstanSegPanel {
                     if (!model.isValid())
                         throw new IllegalStateException(Lang.t('The model is still invalid after downloading. Check the network or disk space.'))
 
-                    boolean gpu = useGpu && DjlSupport.gpuCount() > 0
-                    say(Lang.t('Step 3/4 — Segmenting (%s, %s region(s))', gpu ? 'GPU' : 'CPU', targets.size()))
+                    say(Lang.t('Step 3/4 — Segmenting (%s, %s region(s))', device.label, targets.size()))
                     setStatus(Lang.t('Segmenting; progress is shown in QuPath\'s progress window…'))
 
                     def builder = InstanSeg.builder()
                             .model(model)
-                            .device(gpu ? 'gpu' : 'cpu')
+                            .device(device.device)
                             .inputChannelIndices(picked.collect { it as Integer })
                             .tileDims(tileDims)
                             .nThreads(nThreads)
@@ -293,6 +294,9 @@ class InstanSegPanel {
 
                     int failed = results.nTilesFailed()
                     int found = results.nObjectsDetected()
+                    // The bundled core can return zero tiles on a model-load exception.
+                    if (device == InferenceDevice.MPS && results.nTilesProcessed() <= failed)
+                        throw new IllegalStateException(Lang.t('InstanSeg did not complete any tiles on Apple MPS. See the QuPath log for details.'))
                     // Only replace once there is something to replace with: a run
                     // that found nothing leaves the old cells alone.
                     boolean replaced = wholeImage && found > 0 && !previous.isEmpty()
@@ -309,8 +313,9 @@ class InstanSegPanel {
                         say(Lang.t('Step 4/4 — Finished, with problems'))
                         say(Lang.t('  %s tiles, %s failed, %s objects detected', results.nTilesProcessed(), failed, found))
                         if (failed > 0) {
-                            say(Lang.t('  Failed tiles are most often out of GPU memory, especially when QuPath already uses some of it.'))
-                            say(Lang.t('  Options: untick Use GPU to run on the CPU (slower but steady), or reduce the tile size from %s.', tileDims))
+                            say(Lang.t('  See the QuPath log for the tile errors. Try reducing the tile size from %s.', tileDims))
+                            if (device != InferenceDevice.CPU)
+                                say(Lang.t('  To retry on the CPU, select CPU in the inference device menu.'))
                         }
                         if (found == 0 && failed == 0) {
                             say(Lang.t('  The model ran but found nothing; usually the channels or the model are wrong:'))
@@ -330,15 +335,20 @@ class InstanSegPanel {
                     }
                 } catch (Throwable ex) {
                     settle()
-                    setStatus(Lang.t('Failed'))
+                    setStatus(device == InferenceDevice.MPS ? Lang.t('Apple MPS run failed') : Lang.t('Failed'))
                     say(Lang.t('Error: %s', ex.getMessage() ?: ex))
                     String s = ex.toString()
                     if (s.contains('native library') || s.contains('UnsatisfiedLink'))
                         say(Lang.t('The PyTorch native library failed to load. Open the QuPath menu Extensions > Deep Java Library and click Check / Download.'))
-                    if (s.contains('CUDA out of memory') || s.contains('cuda'))
-                        say(Lang.t('If GPU memory runs out, reduce the tile size or untick Use GPU to run on the CPU.'))
+                    if (device == InferenceDevice.MPS)
+                        say(Lang.t('  To retry on the CPU, select CPU in the inference device menu.'))
+                    else if (s.contains('CUDA out of memory') || s.contains('cuda'))
+                        say(Lang.t('If GPU memory runs out, reduce the tile size or choose CPU as the inference device.'))
                 } finally {
-                    Platform.runLater { btnRun.setDisable(false) }
+                    Platform.runLater {
+                        comboDevice.setDisable(false)
+                        btnRun.setDisable(false)
+                    }
                 }
             }
             def thread = new Thread(work as Runnable, 'instanseg-run')
@@ -353,6 +363,7 @@ class InstanSegPanel {
         grid.add(new Label(Lang.t('Channels')), 0, r); grid.add(listChannels, 1, r++)
         grid.add(new Label(Lang.t('Tile size')), 0, r); grid.add(spinTile, 1, r++)
         grid.add(new Label(Lang.t('Threads')), 0, r); grid.add(spinThreads, 1, r++)
+        grid.add(new Label(Lang.t('Inference device')), 0, r); grid.add(comboDevice, 1, r++)
         GridPane.setHgrow(comboModel, Priority.ALWAYS)
         GridPane.setHgrow(listChannels, Priority.ALWAYS)
 
@@ -361,7 +372,7 @@ class InstanSegPanel {
                         ? Lang.t('Brightfield image: the Brightfield model was selected. Segments the selected annotations, or the whole image when none is selected.')
                         : Lang.t('Segments the selected annotations, or the whole image when none is selected.')),
                 grid,
-                cbGpu, cbNucleusOnly, cbMeasure, cbRandomColors,
+                cbNucleusOnly, cbMeasure, cbRandomColors,
                 labelDevice,
                 new Separator(),
                 btnRun,
@@ -374,7 +385,7 @@ class InstanSegPanel {
         stage.setTitle(Lang.t(PANEL_TITLE))
         stage.initOwner(gui.getStage())
         stage.setScene(new Scene(root, 560, 640))
-        if (present != null) present(stage, { btnRun.isDisabled() })
+        if (present != null) present(stage, { btnRun.isDisabled() && comboDevice.getValue() != null })
         else stage.show()
     }
 }

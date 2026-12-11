@@ -7,6 +7,7 @@ import com.sun.jna.WString
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
+import ai.djl.Device
 import ai.djl.engine.Engine
 
 /** Just the one Win32 call needed to make the loader look in a given folder. */
@@ -33,13 +34,31 @@ interface Kernel32Dll extends Library {
  * restricting the search order also hides the driver's own nvcuda.dll. Only
  * SetDllDirectory is used here for that reason.
  *
- * The setting is process-wide and holds one folder at a time, so it is cleared
- * again as soon as the engine is up rather than left changed under the rest of
- * QuPath.
+ * The setting is process-wide and holds one folder at a time. It stays in
+ * place after the engine starts because cuDNN can load during inference.
  */
 class DjlSupport {
 
     private static final Logger logger = LoggerFactory.getLogger(DjlSupport)
+
+    enum InferenceDevice {
+        CPU('CPU', Device.cpu()),
+        CUDA('NVIDIA CUDA', Device.gpu()),
+        MPS('Apple MPS', Device.of('mps', -1))
+
+        final String label
+        final Device device
+
+        InferenceDevice(String label, Device device) {
+            this.label = label
+            this.device = device
+        }
+
+        @Override
+        String toString() {
+            return label
+        }
+    }
 
     private static Boolean ready = null
     private static String failure = null
@@ -118,25 +137,46 @@ class DjlSupport {
         return failure
     }
 
-    static int gpuCount() {
+    static List<InferenceDevice> availableDevices() {
         if (!ensureEngine())
-            return 0
+            return [InferenceDevice.CPU]
+        return availableDevices(Engine.getEngine('PyTorch'),
+                System.getProperty('os.name', ''), System.getProperty('os.arch', ''))
+    }
+
+    static List<InferenceDevice> availableDevices(Engine engine, String osName, String architecture) {
+        boolean appleSilicon = osName.toLowerCase(Locale.ROOT).startsWith('mac') &&
+                (architecture.toLowerCase(Locale.ROOT) in ['aarch64', 'arm64'])
         try {
-            return Engine.getEngine('PyTorch').getGpuCount()
-        } catch (Throwable ignored) {
-            return 0
+            if (appleSilicon) {
+                // DJL's GPU count probes CUDA. Test MPS using the native PyTorch
+                // runtime that will actually load and run InstanSeg's model.
+                verifyMps(engine)
+                return [InferenceDevice.CPU, InferenceDevice.MPS]
+            }
+            if (engine.getGpuCount() > 0)
+                return [InferenceDevice.CPU, InferenceDevice.CUDA]
+        } catch (Exception | LinkageError e) {
+            logger.debug('Could not verify the PyTorch accelerator', e)
+        }
+        return [InferenceDevice.CPU]
+    }
+
+    static void verifyMps(Engine engine) {
+        try (def manager = engine.newBaseManager(InferenceDevice.MPS.device)) {
+            def tensor = manager.create([1.0f] as float[])
+            if (tensor.getDevice().getDeviceType() != 'mps' || tensor.toFloatArray()[0] != 1.0f)
+                throw new IllegalStateException(Lang.t('PyTorch could not verify a tensor on Apple MPS.'))
         }
     }
 
-    static String describe() {
+    static void verifyMps() {
+        verifyMps(Engine.getEngine('PyTorch'))
+    }
+
+    static String describe(List<InferenceDevice> devices) {
         if (!ensureEngine())
             return Lang.t('Engine unavailable — %s', failure)
-        try {
-            def e = Engine.getEngine('PyTorch')
-            int n = e.getGpuCount()
-            return n > 0 ? Lang.t('PyTorch %s, %s GPU(s) available', e.getVersion(), n) : Lang.t('PyTorch %s, CPU only', e.getVersion())
-        } catch (Throwable t) {
-            return Lang.t('Engine unavailable — %s', t.getMessage())
-        }
+        return Lang.t('PyTorch %s — available: %s', Engine.getEngine('PyTorch').getVersion(), devices.join(', '))
     }
 }
