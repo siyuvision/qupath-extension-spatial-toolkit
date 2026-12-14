@@ -186,8 +186,16 @@ class Lang {
                     '选中标注后分割；未选中则处理整张图。',
 
             // PyTorch engine (DjlSupport)
-            'DJL has not downloaded the PyTorch native library yet. Open the QuPath menu Extensions > Deep Java Library and click Check / Download.':
-                    'DJL 还没有下载 PyTorch 原生库。去 QuPath 菜单 Extensions > Deep Java Library 点 Check / Download。',
+            'PyTorch has not been downloaded yet. The first segmentation offers to download it, or use the QuPath menu Extensions > Deep Java Library > Check / Download.':
+                    '还没有下载 PyTorch。第一次分割时会询问是否下载，也可以去 QuPath 菜单 Extensions > Deep Java Library 点 Check / Download。',
+            'InstanSeg needs the PyTorch engine, which has not been downloaded yet.\n\nDownload it now? About 200 MB on CPU, more with NVIDIA CUDA. This happens once.':
+                    'InstanSeg 需要 PyTorch 引擎，目前还没有下载。\n\n现在下载吗？CPU 版约 200 MB，NVIDIA CUDA 版更大，只需下载一次。',
+            'PyTorch was not downloaded. Click the button again to download it, or use the QuPath menu Extensions > Deep Java Library > Check / Download.':
+                    '没有下载 PyTorch。再点一次分割按钮可以下载，也可以去 QuPath 菜单 Extensions > Deep Java Library 点 Check / Download。',
+            '  Downloading PyTorch; this can take several minutes…': '  正在下载 PyTorch，可能需要几分钟…',
+            'Downloading PyTorch…': '正在下载 PyTorch…',
+            'Could not download PyTorch: %s': 'PyTorch 下载失败：%s',
+            '  PyTorch ready (%s s)': '  PyTorch 就绪（%s s）',
             'Could not change the DLL search path: %s': '无法调整 DLL 搜索路径：%s',
             'Engine unavailable — %s': '引擎不可用 — %s',
             'PyTorch %s — available: %s': 'PyTorch %s — 可用设备：%s',

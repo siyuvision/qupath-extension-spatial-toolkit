@@ -33,7 +33,7 @@ Results stay on the image: classes, measurements and saved result layers (neares
 
 Requires **QuPath 0.7.0**.
 
-The first segmentation downloads the InstanSeg model (about 15 MB) and the PyTorch runtime (about 200 MB on CPU, more with CUDA). This happens once.
+The first segmentation downloads the InstanSeg model (about 15 MB). If the PyTorch runtime is not on the computer yet, it asks before downloading it (about 200 MB on CPU, more with CUDA). Each download happens once.
 
 On an Apple Silicon Mac, run the native Apple Silicon build of QuPath and choose **Apple MPS** under **Inference device** in the InstanSeg panel. The option appears when QuPath's PyTorch runtime can allocate and read a tensor on MPS. Try a small region first. You can select **CPU** to retry if a model or tile fails on MPS.
 

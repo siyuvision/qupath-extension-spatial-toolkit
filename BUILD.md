@@ -109,6 +109,8 @@ GUI 验证使用独立文件名的候选 JAR；不要重建、覆盖已被运行
 - InstanSeg 模型，约 15 MB
 - DJL 的 PyTorch 原生库（CPU 版约 200 MB；GPU 版大得多）
 
+QuPath 启动时把 `ai.djl.offline` 设成 `true`，DJL 因此不会自己下载 PyTorch。0.5.7 起 `DjlSupport.ensureEngine(true)` 在这一次调用里临时放开离线模式，做法与 QuPath 的 `DjlTools.getEngine(name, true)` 相同，结束后恢复原值；InstanSeg 面板在电脑上找不到 PyTorch 原生库时先弹窗询问再调用它。`ensureEngine()` 只记住成功的结果，失败下次重试，所以通过 DJL 菜单下载后不用重启 QuPath（[#2](https://github.com/siyuvision/qupath-extension-spatial-toolkit/issues/2)）。
+
 模型放在 `QuPath/v0.7/instanseg/downloaded/`，和官方 InstanSeg 扩展同一位置，装过的直接复用。
 
 ### InstanSeg 是内置进 jar 的

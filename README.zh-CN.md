@@ -33,7 +33,7 @@ QuPath 0.7 扩展，用于多重免疫荧光（mIF）图像的空间分析。一
 
 需要 **QuPath 0.7.0**。
 
-第一次分割会联网下载 InstanSeg 模型（约 15 MB）和 PyTorch 运行库（CPU 版约 200 MB，CUDA 版更大），只下载一次。
+第一次分割会联网下载 InstanSeg 模型（约 15 MB）。电脑上还没有 PyTorch 运行库时，会先询问再下载（CPU 版约 200 MB，CUDA 版更大）。都只下载一次。
 
 Apple 芯片 Mac 请运行 Apple Silicon 版 QuPath。进入 InstanSeg 面板，等 PyTorch 检测通过后，在 **推理设备** 中选 **Apple MPS**。建议先圈一小块区域试跑。若模型或分块运行失败，可手动选 **CPU** 重试。
 

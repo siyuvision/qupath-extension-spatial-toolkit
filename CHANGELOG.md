@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.5.7
+
+- 修复：在还没下载 PyTorch 的电脑上，打开 InstanSeg 面板后再去 `Extensions` → `Deep Java Library` 下载 PyTorch，面板仍显示引擎不可用，要重启 QuPath 才能用（[#2](https://github.com/siyuvision/qupath-extension-spatial-toolkit/issues/2)）。现在引擎检测失败不再被记住，下次检测会重新尝试。
+- 第一次分割时如果还没有 PyTorch，会弹窗询问是否下载（CPU 版约 200 MB，CUDA 版更大），确认后自动下载，下载完成后重新检测可用的推理设备（CUDA / Apple MPS）。QuPath 默认让 DJL 离线运行，原来第一次分割并不会下载 PyTorch。
+
 ## 0.5.6
 
 - InstanSeg 增加 Apple Silicon 的 MPS 加速（[#1](https://github.com/siyuvision/qupath-extension-spatial-toolkit/issues/1)）。QuPath 的 PyTorch 能在 MPS 上创建并读回张量时，推理设备下拉框才会提供 Apple MPS。

@@ -182,7 +182,8 @@ class InstanSegPanel {
                 btnRun.setDisable(false)
                 if (reason != null) {
                     log.appendText(Lang.t('Engine unavailable: %s', reason) + '\n')
-                    log.appendText(Lang.t('If CPU does not work either, open the QuPath menu Extensions > Deep Java Library and click Check / Download.') + '\n')
+                    if (DjlSupport.isDownloaded())
+                        log.appendText(Lang.t('If CPU does not work either, open the QuPath menu Extensions > Deep Java Library and click Check / Download.') + '\n')
                 }
             }
         }
@@ -241,6 +242,10 @@ class InstanSegPanel {
             int tileDims = spinTile.getValue()
             int nThreads = spinThreads.getValue()
 
+            // The list was read when the panel opened. If PyTorch was missing then,
+            // it only offers CPU; once a run gets the engine going (downloaded
+            // here or through the DJL menu), CUDA or MPS may have appeared.
+            boolean onlyCpuListed = comboDevice.getItems().size() <= 1
             def work = {
                 // InstanSeg attaches the new cells straight to the parent's child
                 // list; it never goes through the hierarchy, so nothing tells the
@@ -258,8 +263,21 @@ class InstanSegPanel {
                 try {
                     say(Lang.t('Step 1/4 — Checking the inference engine'))
                     setStatus(Lang.t('Checking the PyTorch engine…'))
-                    if (!DjlSupport.ensureEngine())
-                        throw new IllegalStateException(DjlSupport.failureReason())
+                    if (!DjlSupport.ensureEngine()) {
+                        // QuPath keeps DJL offline, so PyTorch is never fetched
+                        // behind the user's back. Ask, since it is a large download.
+                        if (DjlSupport.isDownloaded())
+                            throw new IllegalStateException(DjlSupport.failureReason())
+                        if (!Dialogs.showConfirmDialog(Lang.t(PANEL_TITLE),
+                                Lang.t('InstanSeg needs the PyTorch engine, which has not been downloaded yet.\n\nDownload it now? About 200 MB on CPU, more with NVIDIA CUDA. This happens once.')))
+                            throw new IllegalStateException(Lang.t('PyTorch was not downloaded. Click the button again to download it, or use the QuPath menu Extensions > Deep Java Library > Check / Download.'))
+                        say(Lang.t('  Downloading PyTorch; this can take several minutes…'))
+                        setStatus(Lang.t('Downloading PyTorch…'))
+                        long tDownload = System.currentTimeMillis()
+                        if (!DjlSupport.ensureEngine(true))
+                            throw new IllegalStateException(Lang.t('Could not download PyTorch: %s', DjlSupport.failureReason()))
+                        say(Lang.t('  PyTorch ready (%s s)', (System.currentTimeMillis() - tDownload) / 1000.0))
+                    }
                     if (device == InferenceDevice.MPS)
                         DjlSupport.verifyMps()
 
@@ -349,6 +367,8 @@ class InstanSegPanel {
                         comboDevice.setDisable(false)
                         btnRun.setDisable(false)
                     }
+                    if (onlyCpuListed && DjlSupport.ensureEngine())
+                        probe()
                 }
             }
             def thread = new Thread(work as Runnable, 'instanseg-run')

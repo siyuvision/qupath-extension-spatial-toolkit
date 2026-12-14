@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory
 
 import ai.djl.Device
 import ai.djl.engine.Engine
+import ai.djl.util.Utils
 
 /** Just the one Win32 call needed to make the loader look in a given folder. */
 interface Kernel32Dll extends Library {
@@ -36,6 +37,10 @@ interface Kernel32Dll extends Library {
  *
  * The setting is process-wide and holds one folder at a time. It stays in
  * place after the engine starts because cuDNN can load during inference.
+ *
+ * On every platform it also downloads PyTorch when asked to, which QuPath's
+ * offline mode otherwise prevents, and retries a failed engine on the next
+ * call so that a download made meanwhile is picked up without a restart.
  */
 class DjlSupport {
 
@@ -60,47 +65,89 @@ class DjlSupport {
         }
     }
 
-    private static Boolean ready = null
+    /**
+     * Only success is remembered. A failure is retried on the next call, because
+     * the usual cause -- PyTorch not downloaded yet -- goes away once the user
+     * downloads it, and that must not need a QuPath restart.
+     */
+    private static boolean ready = false
+    private static boolean attempted = false
     private static String failure = null
 
-    /** The native folder DJL would use, newest version first. */
+    /** QuPath sets this to true at startup; see tryEngine. */
+    private static final String OFFLINE = 'ai.djl.offline'
+
+    /** Native libraries DJL may have downloaded, by platform. */
+    private static final List<String> NATIVE_SUFFIXES = ['.dll', '.so', '.dylib']
+
+    /** The native folder DJL would use, newest version first, or null when nothing is downloaded. */
     private static File nativeDir() {
-        def root = new File(System.getProperty('user.home'), '.djl.ai/pytorch')
+        File root
+        try {
+            root = Utils.getEngineCacheDir('pytorch').toFile()
+        } catch (Throwable ignored) {
+            root = new File(System.getProperty('user.home'), '.djl.ai/pytorch')
+        }
         if (!root.isDirectory())
             return null
         return root.listFiles()
-                ?.findAll { it.isDirectory() && it.listFiles()?.any { f -> f.getName().endsWith('.dll') } }
+                ?.findAll { it.isDirectory() && it.listFiles()?.any { f -> NATIVE_SUFFIXES.any { f.getName().endsWith(it) } } }
                 ?.sort { it.getName() }
                 ?.reverse()
                 ?.find { true }
     }
 
     /**
-     * Loads the engine, returning true once it is usable. Safe to call repeatedly;
-     * the work happens once.
+     * True when PyTorch's native library is on disk, or the user points DJL at
+     * their own copy. False means the engine can only start after a download.
+     */
+    static boolean isDownloaded() {
+        return nativeDir() != null || System.getenv('PYTORCH_LIBRARY_PATH')
+    }
+
+    /**
+     * Loads the engine, returning true once it is usable. Never downloads:
+     * QuPath runs DJL in offline mode, so a missing PyTorch fails here and
+     * {@link #ensureEngine(boolean)} with true is the way to fetch it.
      */
     static synchronized boolean ensureEngine() {
-        if (ready != null)
-            return ready.booleanValue()
+        return ensureEngine(false)
+    }
 
-        // Anywhere but Windows, DJL finds its libraries without help.
-        boolean windows = System.getProperty('os.name', '').toLowerCase().contains('win')
-        if (!windows) {
-            ready = tryEngine()
-            return ready.booleanValue()
-        }
-
-        if (tryEngine()) {
-            ready = Boolean.TRUE
+    /**
+     * Loads the engine, returning true once it is usable. With download true,
+     * DJL may fetch PyTorch (about 200 MB on CPU, more with CUDA) when it is not
+     * on disk yet. Cheap once the engine is up; a failure is tried again on the
+     * next call.
+     */
+    static synchronized boolean ensureEngine(boolean download) {
+        if (ready)
             return true
-        }
+        attempted = true
+        ready = load(download)
+        if (ready)
+            failure = null
+        return ready
+    }
+
+    private static boolean load(boolean download) {
+        if (tryEngine(download))
+            return true
 
         def dir = nativeDir()
         if (dir == null) {
-            failure = Lang.t('DJL has not downloaded the PyTorch native library yet. Open the QuPath menu Extensions > Deep Java Library and click Check / Download.')
-            ready = Boolean.FALSE
+            // Without a download, the real message is DJL saying it cannot write
+            // its index in offline mode, which tells the user nothing. After a
+            // download attempt, keep DJL's message: that is the network error.
+            if (!download)
+                failure = Lang.t('PyTorch has not been downloaded yet. The first segmentation offers to download it, or use the QuPath menu Extensions > Deep Java Library > Check / Download.')
             return false
         }
+
+        // Anywhere but Windows, DJL finds its libraries without help.
+        boolean windows = System.getProperty('os.name', '').toLowerCase(Locale.ROOT).contains('win')
+        if (!windows)
+            return false
 
         logger.info('Retrying the PyTorch engine with {} on the DLL search path', dir)
         try {
@@ -110,16 +157,23 @@ class DjlSupport {
             // cudnn_graph64_9.dll -- so clearing this once the engine reports
             // ready gets an engine that starts and then dies mid-inference.
             k32.SetDllDirectoryW(new WString(dir.getAbsolutePath()))
-            ready = tryEngine()
         } catch (Throwable t) {
             failure = Lang.t('Could not change the DLL search path: %s', t.getMessage())
-            ready = Boolean.FALSE
+            return false
         }
-        return ready.booleanValue()
+        return tryEngine(false)
     }
 
-    private static boolean tryEngine() {
+    /**
+     * QuPath sets ai.djl.offline to true at startup, which stops DJL from
+     * fetching PyTorch. Lifting it for one call is what QuPath's own
+     * DjlTools.getEngine(name, true) does; the previous value is put back.
+     */
+    private static boolean tryEngine(boolean download) {
+        String previous = System.getProperty(OFFLINE)
         try {
+            if (download)
+                System.setProperty(OFFLINE, 'false')
             Engine.getEngine('PyTorch')
             failure = null
             return true
@@ -128,13 +182,21 @@ class DjlSupport {
             while (c.getCause() != null) c = c.getCause()
             failure = "${t.getMessage()} (${c.getMessage()})"
             return false
+        } finally {
+            if (download) {
+                if (previous == null)
+                    System.clearProperty(OFFLINE)
+                else
+                    System.setProperty(OFFLINE, previous)
+            }
         }
     }
 
     /** Why the engine is unusable, or null when it is fine. */
-    static String failureReason() {
-        ensureEngine()
-        return failure
+    static synchronized String failureReason() {
+        if (!attempted)
+            ensureEngine()
+        return ready ? null : failure
     }
 
     static List<InferenceDevice> availableDevices() {
@@ -175,8 +237,9 @@ class DjlSupport {
     }
 
     static String describe(List<InferenceDevice> devices) {
-        if (!ensureEngine())
-            return Lang.t('Engine unavailable — %s', failure)
+        String reason = failureReason()
+        if (reason != null)
+            return Lang.t('Engine unavailable — %s', reason)
         return Lang.t('PyTorch %s — available: %s', Engine.getEngine('PyTorch').getVersion(), devices.join(', '))
     }
 }

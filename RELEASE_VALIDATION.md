@@ -1,3 +1,24 @@
+# 0.5.7 验证记录
+
+PyTorch 引擎检测失败不再被记住；InstanSeg 第一次分割时询问并下载 PyTorch（[#2](https://github.com/siyuvision/qupath-extension-spatial-toolkit/issues/2)）。
+
+环境为 Windows、QuPath 0.7.0、JDK 25、DJL 0.36.0、PyTorch 2.7.1。"没下载过 PyTorch 的电脑"用空的 DJL 引擎缓存目录模拟（环境变量 `ENGINE_CACHE_DIR`），并用 `PYTORCH_FLAVOR=cpu` 只下载 CPU 版；`ai.djl.offline` 和 QuPath 一样为 `true`。
+
+| 检查 | 结果 |
+|---|---|
+| 构建 | Gradle 的 `build shadowJar` 成功。 |
+| 设备回归 | `tools/instanseg_device_smoke.groovy` 通过。 |
+| issue #2 的复现步骤 | 独立 JVM、空缓存：`ensureEngine()` 返回 false，`DjlTools.getEngine('PyTorch', true)` 下载 2.7.1 后再调 `ensureEngine()` 返回 true（0.5.6 仍为 false）。 |
+| 扩展自己下载 | 独立 JVM、空缓存：`ensureEngine(true)` 下载并加载 2.7.1，之后 `ai.djl.offline` 恢复为 `true`。 |
+| 下载失败 | 代理指向不可达端口：报 `Failed to save pytorch index file (Connection refused: connect)`；再次检测回到"还没有下载 PyTorch"，可重试。 |
+| 面板：未下载时打开 | 安装 0.5.7、空缓存启动 QuPath，单独打开 LuCa 1x1（不进项目），从 `Extensions → Spatial Toolkit → 1. Segment cells (InstanSeg, no Python)` 进入。设备只有 CPU，状态和日志显示"还没有下载 PyTorch。第一次分割时会询问是否下载……"。 |
+| 面板：拒绝下载 | 选一个 300×300 标注，点「分割选中区域」，弹窗「InstanSeg 需要 PyTorch 引擎……现在下载吗？」。点 Cancel：日志「错误：没有下载 PyTorch。再点一次分割按钮可以下载……」，缓存目录仍为空，按钮恢复可用。 |
+| 面板：同意下载 | 再点分割、OK：日志「正在下载 PyTorch」「PyTorch 就绪（3.498 s）」，随后 CPU 分割 1 个分块全部成功，检出 295 个对象，每个 173 项测量值。缓存得到 `2.7.1-cpu-win-x86_64`；`ai.djl.offline` 仍为 `true`；设备标签自动刷新为「PyTorch 2.7.1 — 可用设备：CPU」，无需重启 QuPath。 |
+
+限制：界面里没有走"先在 Deep Java Library 菜单下载、再回面板"的路径（同一会话引擎已加载，无法复原），该路径由上面独立 JVM 的复现步骤覆盖。下载 CUDA 版及下载后出现 NVIDIA CUDA / Apple MPS 选项未实测；Apple Silicon 真机仍待验证。
+
+---
+
 # 0.5.6 验证记录
 
 环境为 Windows、QuPath 0.7.0、JDK 25、DJL 0.36.0、PyTorch 2.7.1 和 NVIDIA GeForce RTX 4090。界面验证使用独立 QuPath 实例、候选 JAR、合成荧光图及独立偏好设置。
