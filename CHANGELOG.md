@@ -1,5 +1,15 @@
 # 更新记录
 
+## 0.5.8
+
+- 细胞分割新增第三个入口「使用已有分割」（菜单 `Extensions` → `Spatial Toolkit` → `1c. Use existing segmentation`），把别处分割好的细胞接入后续流程。来源三选一：GeoJSON 文件、图上已有的标注、图上已有的 detection。
+  - 标注（如导入的 CellViT++ 结果：每种细胞类型一个 MultiPolygon 标注）经确认后，每个轮廓拆成一个细胞 detection，保留原分类（如 Neoplastic），可选同时移除原标注和图上原有的 detection。
+  - 轮廓默认当作整个细胞；如果是细胞核，可勾选向外扩成细胞，得到细胞核、细胞质、细胞膜区室。
+  - 默认测量各通道强度，之后可直接进表型判定；CellViT 的类型可直接用于最近邻和浸润分析。
+  - 读得了 CellViT++ 不带 FeatureCollection 的 GeoJSON；点文件（`*_cell_detection.geojson`）和不落在图上的轮廓会给出提示。
+- 修复：图像不在项目中打开时，最近邻分析会让流程窗口一直显示「任务运行中」，所有步骤按钮变灰。原因是项目为空时「全部保存」按钮被禁用，被误当成正在运行。
+- InstanSeg 未测强度时的提示改为指向「使用已有分割」。
+
 ## 0.5.7
 
 - 修复：在还没下载 PyTorch 的电脑上，打开 InstanSeg 面板后再去 `Extensions` → `Deep Java Library` 下载 PyTorch，面板仍显示引擎不可用，要重启 QuPath 才能用（[#2](https://github.com/siyuvision/qupath-extension-spatial-toolkit/issues/2)）。现在引擎检测失败不再被记住，下次检测会重新尝试。

@@ -1,3 +1,26 @@
+# 0.5.8 验证记录
+
+新增「使用已有分割」（GeoJSON 文件、图上标注、图上 detection）；修复图像不在项目中时最近邻让流程窗口一直「任务运行中」。
+
+环境为 Windows、QuPath 0.7.0、JDK 25。测试数据：LuCa 1x1（1868 × 1400 px，0.498 µm/px），单独打开、不进项目、测完不保存。用 QuPath 自带细胞检测（DAPI、扩 4 µm）得到 4769 个整细胞轮廓，按 CK 胞质强度分成 Neoplastic 1907 个、Inflammatory 2862 个，按 CellViT++ 的结构写出 `LuCa_cells.geojson`（顶层数组、每类一个 MultiPolygon、`objectType: annotation`、带 classification 颜色），以及只含 MultiPoint 的 `LuCa_cell_detection.geojson`。没有用真实 CellViT++ 推理结果。
+
+| 检查 | 结果 |
+|---|---|
+| 构建 | Gradle 的 `build shadowJar` 成功；`sync_panels.py --check` 六个面板 ok，重新生成后只有最近邻的忙碌判断一行变化。 |
+| 新增回归 | `tools/existing_segmentation_smoke.groovy` 14 项通过：顶层数组与 BOM、两个标注 5 个轮廓、点要素跳过、分类计数、带洞多边形面积 375、QuPath 导出的 cell 保留细胞核与测量值、多段 detection 拆分并保留分类、空文件。 |
+| QuPath 读数组格式 | `PathIO.readObjects` 直接读 `LuCa_cells.geojson`：2 个标注，分别 1907 和 2862 段，与用户描述的「分割在标注里」一致。 |
+| 来源：点文件 | 日志「跳过 2 个点对象：点没有轮廓。CellViT 的轮廓在 *_cells.geojson……」并报「文件里没有可以转成细胞的轮廓」，图上无改动。 |
+| 来源：GeoJSON 文件 | 确认框「2 个标注共有 4769 个轮廓（Inflammatory 2862, Neoplastic 1907）」→ OK：4769 个 detection，分类计数不变，不留标注；测整个对象强度 4 个分块 0.7 s，4769 / 4769 有测量值。图上按 GeoJSON 颜色显示（Neoplastic 在 CK 阳性的巢里）。 |
+| 来源：图上标注 | 导入同一文件为标注，另加单一椭圆「Tumour region」。列表默认勾两个 CellViT 标注、不勾肿瘤区域。转换后 4769 个 detection、两大标注移除、肿瘤区域保留，其中 491 个细胞自动归到肿瘤区域下。 |
+| 来源：图上 detection + 扩成细胞 | 清掉测量值后选此来源，勾「轮廓是细胞核」5 px：4769 个都变成带细胞核的 cell，测细胞核 / 细胞质 / 细胞膜 / 整个细胞四区室（1.4 s），分类保留。 |
+| 后续：表型判定 | 识别 6 个 marker（DAPI、Autofluorescence 不列），区室「整个对象」；全部 Otsu 后 Apply，4769 个分成 76 类，`Keep other classes` 默认勾选，带 Neoplastic 的仍为 1907、带 Inflammatory 的仍为 2862（如 `Neoplastic: CK`）。 |
+| 后续：最近邻 | Neoplastic+ → CD8+：1907 / 194，1907 条连线，中位数 42.3 µm。不经表型判定、直接用 CellViT 分类：Inflammatory+ → Neoplastic+，2862 条连线，中位数 17.2 µm。 |
+| 最近邻锁窗口 | 修复前：不在项目中时算完最近邻，流程窗口一直「任务运行中」、所有步骤按钮变灰（「全部保存」因项目为空而禁用，被当成忙）。修复后同样操作，步骤按钮保持可用。 |
+
+限制：没有真实 CellViT++ 输出（格式按其源码复现），没有测全片规模（几十万个细胞）的转换与插入耗时，没有测 `.geojson.snappy` 压缩文件（不支持，需先解压），没有测 H&E 图像上的强度测量。浸润分析与空间作图未在导入的细胞上单独跑。
+
+---
+
 # 0.5.7 验证记录
 
 PyTorch 引擎检测失败不再被记住；InstanSeg 第一次分割时询问并下载 PyTorch（[#2](https://github.com/siyuvision/qupath-extension-spatial-toolkit/issues/2)）。

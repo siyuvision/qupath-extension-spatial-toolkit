@@ -14,6 +14,7 @@ A QuPath 0.7 extension for spatial analysis of multiplex immunofluorescence (mIF
 |---|---|---|
 | 1. Segmentation | **InstanSeg** | Nuclei and cell outlines with intensity measurements, on a selected region or the whole image, CPU, NVIDIA CUDA, or Apple MPS |
 | | **Cellpose** (optional) | Run your own Cellpose model. Your Python environments are found and checked for you |
+| | **Existing segmentation** | Use outlines made elsewhere (CellViT, StarDist, a script): a GeoJSON file, annotations or detections on the image. Annotations are split into one cell per outline after you confirm, classes are kept, and intensities are measured |
 | 2. Phenotyping | **Phenotype caller** | One threshold per marker, set on a live histogram (drag the line, positive cells are outlined on the image). Compound classes such as `CD8: PD1`. Save and load threshold sets, apply them to other images in the project. Keeps classes from a QuPath object classifier (`Tumor: CD8`) |
 | | **Phenotype viewer** | Flow-cytometry style scatter of two markers (or UMAP) with the thresholds and quadrant counts. Look at all cells, a marker population (`CD8+`), a class (`Tumor+`) or a saved gate. Draw nested gates; gated cells are written as measurements QuPath counts and exports |
 | 3. Spatial analysis | **Nearest neighbour explorer** | Nearest-neighbour links between two phenotypes, distance CSV, distances written back as measurements |

@@ -349,7 +349,7 @@ class InstanSegPanel {
                             say(Lang.t('  Whole image: replaced the %s existing cells (their classifications and measurements are gone)', previous.size()))
                         say(measure
                                 ? Lang.t('Intensities measured; the Phenotype caller can be opened next.')
-                                : Lang.t('Intensities not measured. The Phenotype caller needs them; Measure existing cells in the Cellpose bridge can add them.'))
+                                : Lang.t('Intensities not measured. The Phenotype caller needs them; Use existing segmentation can add them.'))
                     }
                 } catch (Throwable ex) {
                     settle()

@@ -15,6 +15,7 @@ import qupath.fx.dialogs.Dialogs
 import qupath.lib.gui.QuPathGUI
 import qupath.ext.spatialtoolkit.panels.instanseg.InstanSegPanel
 import qupath.ext.spatialtoolkit.panels.cellpose.CellposeBridgePanel
+import qupath.ext.spatialtoolkit.panels.existing.ExistingSegmentationPanel
 import qupath.ext.spatialtoolkit.panels.phenotype.PhenotypeCallerPanel
 import qupath.ext.spatialtoolkit.panels.viewer.PhenotypeViewerPanel
 import qupath.ext.spatialtoolkit.panels.nn.NearestNeighbourPanel
@@ -26,7 +27,7 @@ import qupath.ext.spatialtoolkit.panels.figures.SpatialFiguresPanel
 class WorkflowWindow {
     private static final Map<QuPathGUI, WorkflowWindow> WINDOWS = new WeakHashMap<>()
     private static final Map<String, String> TITLES = [
-        instanseg: 'InstanSeg', cellpose: 'Self-hosted / Cellpose',
+        instanseg: 'InstanSeg', cellpose: 'Self-hosted / Cellpose', existing: 'Existing segmentation',
         phenotype: 'Phenotype caller', viewer: 'Phenotype viewer', nn: 'Nearest neighbour explorer',
         infiltration: 'Infiltration analyzer', figures: 'Spatial figures']
     private final QuPathGUI gui
@@ -79,7 +80,7 @@ class WorkflowWindow {
         stage.title = Lang.t('Spatial Toolkit — Workflow')
         navigation.padding = new Insets(14)
         navigation.prefWidth = 235
-        ['1. Segmentation': ['instanseg', 'cellpose'],
+        ['1. Segmentation': ['instanseg', 'cellpose', 'existing'],
          '2. Phenotyping': ['phenotype', 'viewer'],
          '3. Spatial analysis': ['nn', 'infiltration'],
          '4. Figures': ['figures']].each { heading, keys ->
@@ -184,7 +185,7 @@ class WorkflowWindow {
     private boolean allowed(String key) {
         def data = gui.getImageData()
         if (data == null) return false
-        if (key in ['instanseg', 'cellpose']) return true
+        if (key in ['instanseg', 'cellpose', 'existing']) return true
         if (!cellsReady) return false
         if (key in ['nn', 'infiltration'])
             return classesReady
@@ -233,7 +234,7 @@ class WorkflowWindow {
         imageData = gui.getImageData()
         current = key
         footer.children.clear()
-        if (key in ['instanseg', 'cellpose']) addNext('phenotype', 'Next: Phenotype caller →')
+        if (key in ['instanseg', 'cellpose', 'existing']) addNext('phenotype', 'Next: Phenotype caller →')
         if (key == 'phenotype') {
             addNext('instanseg', '← Segmentation')
             addNext('viewer', 'Next: Phenotype viewer →')
@@ -277,6 +278,7 @@ class WorkflowWindow {
             switch (key) {
                 case 'instanseg': InstanSegPanel.show(gui, present); break
                 case 'cellpose': CellposeBridgePanel.show(gui, present); break
+                case 'existing': ExistingSegmentationPanel.show(gui, present); break
                 case 'phenotype': PhenotypeCallerPanel.show(gui, present); break
                 case 'viewer': PhenotypeViewerPanel.show(gui, present); break
                 case 'nn': NearestNeighbourPanel.show(gui, present); break

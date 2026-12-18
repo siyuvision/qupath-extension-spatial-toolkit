@@ -198,7 +198,9 @@ def main():
     busy = {
         'CellposeBridgePanel': 'bridgeBusy.value || btnMeasureExisting.isDisabled()',
         'PhenotypeCallerPanel': 'false',
-        'NearestNeighbourPanel': '!btnStop.isDisabled() || btnSaveAll.isDisabled()',
+        # Save all is disabled while it runs, and also whenever there is no
+        # project to run it over; only the first one means the panel is busy.
+        'NearestNeighbourPanel': '!btnStop.isDisabled() || (btnSaveAll.isDisabled() && !entries.isEmpty())',
         'InfiltrationPanel': 'false',
         'SpatialFiguresPanel': '!btnStopCluster.isDisabled()',
         'PhenotypeViewerPanel': 'false',

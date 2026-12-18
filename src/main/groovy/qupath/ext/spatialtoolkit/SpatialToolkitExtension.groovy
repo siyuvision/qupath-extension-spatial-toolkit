@@ -47,6 +47,8 @@ class SpatialToolkitExtension implements QuPathExtension {
                 { -> WorkflowWindow.show(gui, 'instanseg') } as Runnable)
         gui.installCommand("$MENU>1b. Segment cells (Cellpose, needs Python)",
                 { -> WorkflowWindow.show(gui, 'cellpose') } as Runnable)
+        gui.installCommand("$MENU>1c. Use existing segmentation (GeoJSON, annotations or detections)",
+                { -> WorkflowWindow.show(gui, 'existing') } as Runnable)
         gui.installCommand("$MENU>2. Phenotype caller",
                 { -> WorkflowWindow.show(gui, 'phenotype') } as Runnable)
         gui.installCommand("$MENU>2b. Phenotype viewer",

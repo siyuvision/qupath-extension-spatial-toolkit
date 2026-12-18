@@ -1708,7 +1708,7 @@ class NearestNeighbourPanel {
                 }
                 state.overlay = null
             })
-            if (present != null) present(stage, { !btnStop.isDisabled() || btnSaveAll.isDisabled() })
+            if (present != null) present(stage, { !btnStop.isDisabled() || (btnSaveAll.isDisabled() && !entries.isEmpty()) })
             else stage.show()
 
             // Do not compute on open — the button is the whole point. Just attach the

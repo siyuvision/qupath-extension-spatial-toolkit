@@ -119,6 +119,12 @@ QuPath 启动时把 `ai.djl.offline` 设成 `true`，DJL 因此不会自己下�
 
 注意 `relocate` 是打包时做的，**源码里必须 import 原包名** `qupath.ext.instanseg.core.*`，写成 shaded 包名反而编译不过。
 
+### 使用已有分割回归
+
+运行 `tools/existing_segmentation_smoke.groovy`，classpath 同上（QuPath 0.7.0 的 `app/*` 和本次 JAR）。检查 CellViT++ 格式（顶层数组、每类一个 MultiPolygon 标注、带洞多边形、点要素）和 QuPath 导出的 detection / cell 的读取与拆分。
+
+CellViT++ 的 GeoJSON 结构见其源码 `cellvit/config/templates.py` 与 `inference_disk.py` 的 `_convert_json_geojson`：`objectType` 固定为 `annotation`，每种细胞类型一个 Feature，没有测量值。
+
 ### InstanSeg 推理设备回归
 
 运行 `tools/instanseg_device_smoke.groovy`，classpath 放入 QuPath 0.7.0 的 `app/*` 和本次构建的 JAR。脚本在无原生 PyTorch 的情况下检查 MPS、CUDA 和 CPU 的探测分支。Apple Silicon 实测步骤见 [验证记录](RELEASE_VALIDATION.md#apple-silicon-真机待验证)。
