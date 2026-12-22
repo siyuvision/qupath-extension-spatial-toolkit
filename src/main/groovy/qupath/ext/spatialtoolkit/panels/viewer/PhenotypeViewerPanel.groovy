@@ -223,8 +223,8 @@ class Zh {
         'Saved gates': '已保存的门',
         '+ : cells whose class includes %s': '+：分类中含有 %s 的细胞',
         '− : cells whose class does not include %s (unclassified cells included)': '−：分类中不含 %s 的细胞（包括未分类的细胞）',
-        '+ : cells above the %s threshold set in the Phenotype caller': '+：高于表型判定中 %s 阈值的细胞（阳性）',
-        '− : cells not above the %s threshold (cells without a value are left out)': '−：不高于 %s 阈值的细胞（阴性；没有该测量值的细胞不计入）',
+        '+ : cells at or above the %s threshold set in the Phenotype caller': '+：达到或高于表型判定中 %s 阈值的细胞（阳性）',
+        '− : cells below the %s threshold (cells without a value are left out)': '−：低于 %s 阈值的细胞（阴性；没有该测量值的细胞不计入）',
         'Gate \'%s\' is inside %s, but no cell carries the class %s now. Run the classifier again (with Keep other classes ticked in the Phenotype caller), or delete and redraw the gate.':
                 '门“%s”画在 %s 里，但现在没有细胞带 %s 这个分类。请重新运行分类器（并在表型判定中勾选“保留其他分类”），或删除这个门后重画。',
         'Gate %s: %s cells plotted': '门 %s：已绘制 %s 个细胞',
@@ -300,7 +300,7 @@ class Zh {
         'Computing…': '计算中…',
         'No cells': '无细胞',
         'Copy all': '复制全部',
-        'Cells of the group above each marker\'s Phenotype Caller threshold, and their share of the group.': '这群细胞里高于各 marker 表型判定阈值的细胞数，以及占这群细胞的百分比。',
+        'Cells of the group at or above each marker\'s Phenotype Caller threshold, and their share of the group.': '这群细胞里达到或高于各 marker 表型判定阈值的细胞数，以及占这群细胞的百分比。',
         'Left-drag: draw a gate · Scroll: zoom · Right-drag: pan': '左键拖动：画门 · 滚轮：缩放 · 右键拖动：平移',
     ]
 }
@@ -494,6 +494,18 @@ class CellGate {
 // ---------------------------------------------------------------------------
 
 class AxisMath {
+
+    /**
+     * Whether a cell with this value is positive: at or above the threshold, as
+     * QuPath's own single measurement classifier has it. A cell without a value
+     * is not. The test for it has to be explicit, because Groovy compares
+     * doubles with compareTo, where NaN is greater than every number.
+     *
+     * The Phenotype caller has the same function; keep the two alike.
+     */
+    static boolean isPositive(double value, double threshold) {
+        return !Double.isNaN(value) && !Double.isNaN(threshold) && value >= threshold
+    }
 
     static double fwd(double v, boolean log) {
         if (!log) return v
@@ -997,7 +1009,7 @@ class PhenotypeViewerPanel {
         def axisData = { String xMeas, String yMeas, boolean log -> axisDataIn(scopeContext(), xMeas, yMeas, log) }
 
         // ---------------------------------------------------------------------------
-        // Marker populations: the cells above (or not above) one marker's Phenotype
+        // Marker populations: the cells at or above (or below) one marker's Phenotype
         // Caller threshold. They need no drawing, so they are not saved gates; a key
         // such as "M:+:CD8" stands for one wherever a gate name would. It cannot clash
         // with a gate name, because those may not contain ":".
@@ -1079,7 +1091,7 @@ class PhenotypeViewerPanel {
 
         /**
          * Cells of the context in a marker population, by the caller's own rule
-         * "value > threshold". A cell without a value is in neither population.
+         * "value >= threshold". A cell without a value is in neither population.
          * A class population: the cells whose class carries the name, or not
          * (unclassified cells included). Read afresh, as classes can change.
          */
@@ -1117,7 +1129,7 @@ class PhenotypeViewerPanel {
             for (PathObject c : ctx.cells as List<PathObject>) {
                 double v = c.getMeasurementList().getOrDefault(meas, Double.NaN)
                 if (Double.isNaN(v)) continue
-                if ((v > thr) == positive) out.add(c)
+                if (AxisMath.isPositive(v, thr) == positive) out.add(c)
             }
             ctx.cache[cacheKey] = out
             return out
@@ -1665,8 +1677,8 @@ class PhenotypeViewerPanel {
                         tipPositive.setText(tr('+ : cells whose class includes %s', now.name))
                         tipNegative.setText(tr('− : cells whose class does not include %s (unclassified cells included)', now.name))
                     } else {
-                        tipPositive.setText(tr('+ : cells above the %s threshold set in the Phenotype caller', now.name))
-                        tipNegative.setText(tr('− : cells not above the %s threshold (cells without a value are left out)', now.name))
+                        tipPositive.setText(tr('+ : cells at or above the %s threshold set in the Phenotype caller', now.name))
+                        tipNegative.setText(tr('− : cells below the %s threshold (cells without a value are left out)', now.name))
                     }
                 }
                 state.restoring = was
@@ -1836,14 +1848,14 @@ class PhenotypeViewerPanel {
                 state.full = [x0 - mx, x1 + mx, y0 - my, y1 + my] as double[]
                 state.view = Arrays.copyOf(state.full as double[], 4)
 
-                // Quadrant counts on raw values, the same "v > threshold" rule as the caller
+                // Quadrant counts on raw values, the same "v >= threshold" rule as the caller
                 double tX = ax.xMarker ? (markers[ax.xMarker].threshold as double) : Double.NaN
                 double tY = ax.yMarker ? (markers[ax.yMarker].threshold as double) : Double.NaN
                 int pp = 0, pn = 0, np = 0, nn = 0
                 if (!Double.isNaN(tX) || !Double.isNaN(tY)) {
                     for (int i = 0; i < n; i++) {
-                        boolean xp = !Double.isNaN(tX) && rx[i] > tX
-                        boolean yp = !Double.isNaN(tY) && ry[i] > tY
+                        boolean xp = AxisMath.isPositive(rx[i], tX)
+                        boolean yp = AxisMath.isPositive(ry[i], tY)
                         if (xp && yp) pp++
                         else if (xp) pn++
                         else if (yp) np++
@@ -2044,7 +2056,7 @@ class PhenotypeViewerPanel {
             def statsTable = new TableView<List>()
             statsTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY)
             statsTable.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE)
-            statsTable.setTooltip(new Tooltip(tr('Cells of the group above each marker\'s Phenotype Caller threshold, and their share of the group.')))
+            statsTable.setTooltip(new Tooltip(tr('Cells of the group at or above each marker\'s Phenotype Caller threshold, and their share of the group.')))
             def statsHeaders = [tr('Key'), tr('Value')]
             statsHeaders.eachWithIndex { String title, int idx ->
                 def col = new TableColumn<List, String>(title)
@@ -2106,7 +2118,7 @@ class PhenotypeViewerPanel {
                     return
                 }
                 statsTable.setItems(FXCollections.observableArrayList(head))
-                // One row per marker the caller has a threshold for: the cells above it
+                // One row per marker the caller has a threshold for: the cells at or above it
                 def thresholds = markers.findAll { k, v -> markerPop(popKey(k as String, true)) != null }
                         .collect { k, v -> [k as String, v.measurement as String, v.threshold as double] }
                 if (thresholds.isEmpty()) {
@@ -2124,7 +2136,7 @@ class PhenotypeViewerPanel {
                             def ml = c.getMeasurementList()
                             for (int i = 0; i < above.length; i++) {
                                 double v = ml.getOrDefault(thresholds[i][1] as String, Double.NaN)
-                                if (v > (thresholds[i][2] as double)) above[i]++
+                                if (AxisMath.isPositive(v, thresholds[i][2] as double)) above[i]++
                             }
                         }
                         def rows = new ArrayList<List>(head)

@@ -224,6 +224,18 @@ class Zh {
 class Gate {
 
     /**
+     * Whether a cell with this value is positive: at or above the threshold, as
+     * QuPath's own single measurement classifier has it. A cell without a value
+     * is not. The test for it has to be explicit, because Groovy compares
+     * doubles with compareTo, where NaN is greater than every number.
+     *
+     * The Phenotype viewer has the same function; keep the two alike.
+     */
+    static boolean isPositive(double value, double threshold) {
+        return !Double.isNaN(value) && !Double.isNaN(threshold) && value >= threshold
+    }
+
+    /**
      * Otsu's threshold over a histogram of the values.
      *
      * Fluorescence intensities are heavily right-skewed: most cells sit in a
@@ -270,7 +282,10 @@ class Gate {
         }
         if (bestIdx < 0)
             return Double.NaN
-        double t = lo + bestIdx / scale
+        // The lowest bin holds the background alone when most cells share one
+        // value, often 0. Its centre is the minimum, which every cell reaches,
+        // so use its upper edge instead.
+        double t = lo + (bestIdx == 0 ? 0.5d : bestIdx) / scale
         return logScale ? Math.expm1(t) : t
     }
 
@@ -952,7 +967,7 @@ class PhenotypeCallerPanel {
                     if (cell == null || !cell.isDetection())
                         continue
                     double v2 = cell.getMeasurementList().getOrDefault(meas, Double.NaN)
-                    if (!Double.isNaN(v2) && v2 > t)
+                    if (Gate.isPositive(v2, t))
                         out.add(cell)
                 }
                 return out
@@ -976,7 +991,7 @@ class PhenotypeCallerPanel {
                 if (markerInfo != null && !Double.isNaN(t)) {
                     // Floor a little below the threshold, so the margin just under
                     // the line stays visible and the cut can be judged. The outlines
-                    // still mark cells above the full threshold, so a well-placed
+                    // still mark cells at or above the full threshold, so a well-placed
                     // threshold shows outlined cells clearly brighter than the dim,
                     // un-outlined signal left showing beneath them.
                     float lo = (float) (t * DISPLAY_FLOOR_FRACTION)
@@ -1054,7 +1069,7 @@ class PhenotypeCallerPanel {
                 double t = row.getThreshold()
                 if (Double.isNaN(t))
                     return 0
-                return vals.count { it > t }
+                return vals.count { Gate.isPositive(it as double, t) }
             }
 
             def refreshRow = { MarkerRow row ->
@@ -1465,7 +1480,7 @@ class PhenotypeCallerPanel {
                     def positives = []
                     for (MarkerRow row : active) {
                         double v = ml.getOrDefault(row.getMeasurement(), Double.NaN)
-                        if (!Double.isNaN(v) && v > row.getThreshold())
+                        if (Gate.isPositive(v, row.getThreshold()))
                             positives.add(row.getMarker())
                     }
                     PathClass pc = classFor(det.getPathClass(), positives, negName, drop, keep, memo)
@@ -1810,7 +1825,7 @@ class PhenotypeCallerPanel {
                         def pos = []
                         for (def a : active) {
                             double v = ml.getOrDefault(a.measurement as String, Double.NaN)
-                            if (!Double.isNaN(v) && v > (a.threshold as double)) {
+                            if (Gate.isPositive(v, a.threshold as double)) {
                                 pos.add(a.marker)
                                 positives[a.marker] = (positives[a.marker] ?: 0) + 1
                             }

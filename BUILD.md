@@ -125,6 +125,12 @@ QuPath 启动时把 `ai.djl.offline` 设成 `true`，DJL 因此不会自己下�
 
 CellViT++ 的 GeoJSON 结构见其源码 `cellvit/config/templates.py` 与 `inference_disk.py` 的 `_convert_json_geojson`：`objectType` 固定为 `annotation`，每种细胞类型一个 Feature，没有测量值。
 
+### 阈值规则回归
+
+在仓库根目录运行 `tools/threshold_rule_smoke.groovy`，classpath 同上。规则是「大于或等于阈值算阳性，没有测量值不算」，与 QuPath 的单测量值分类器一致。表型判定用 `Gate.isPositive`，表型查看器用 `AxisMath.isPositive`，两份要保持相同。
+
+不要直接写 `v > t`：Groovy 用 `compareTo` 比较 double，NaN 比任何数都大，没有测量值的细胞会被算成阳性（0.5.8 及以前的群体统计就是这样错的）。
+
 ### InstanSeg 推理设备回归
 
 运行 `tools/instanseg_device_smoke.groovy`，classpath 放入 QuPath 0.7.0 的 `app/*` 和本次构建的 JAR。脚本在无原生 PyTorch 的情况下检查 MPS、CUDA 和 CPU 的探测分支。Apple Silicon 实测步骤见 [验证记录](RELEASE_VALIDATION.md#apple-silicon-真机待验证)。

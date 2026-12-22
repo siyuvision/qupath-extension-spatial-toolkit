@@ -287,6 +287,11 @@ def main(work_dir: str) -> int:
                 adata_raw.obs["Y_centroid"] = adata.obs["Y_centroid"]
                 adata_raw.raw = adata_raw.copy()
                 adata = sm.pp.rescale(adata_raw, gate=gates, log=False, imageid="imageid")
+                # A value on the gate lands on 0.5 or, by rounding, just below it. The
+                # Phenotype Caller counts it as positive, so put it clearly above.
+                Xr = np.array(adata.X, dtype=float)
+                Xr[np.abs(Xr - 0.5) < 1e-9] = 0.5 + 1e-6
+                adata.X = Xr
                 log("INFO|" + tr("scimap.pp.rescale with manual gates (pos = value > 0.5)"))
             except Exception as e:
                 log("WARN|" + tr("scimap.pp.rescale failed ({}); keeping log1p/threshold matrix", e))
