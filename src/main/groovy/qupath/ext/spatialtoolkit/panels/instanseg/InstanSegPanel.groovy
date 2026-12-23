@@ -27,6 +27,7 @@ import javafx.scene.control.Separator
 import javafx.scene.control.Spinner
 import javafx.scene.control.SpinnerValueFactory
 import javafx.scene.control.TextArea
+import javafx.scene.control.Tooltip
 import javafx.scene.layout.GridPane
 import javafx.scene.layout.HBox
 import javafx.scene.layout.Priority
@@ -138,6 +139,12 @@ class InstanSegPanel {
         def cbMeasure = new CheckBox(Lang.t('Measure intensities after segmenting'))
         cbMeasure.setSelected(true)
         def cbNucleusOnly = new CheckBox(Lang.t('Nuclei only (no cell boundaries)'))
+        // The model pairs nuclei with cells afterwards and keeps cells left without
+        // one. They cannot be judged for a nuclear marker, so drop them by default.
+        def cbNeedNucleus = new CheckBox(Lang.t('Keep only cells with a nucleus'))
+        cbNeedNucleus.setSelected(true)
+        cbNeedNucleus.setTooltip(new Tooltip(Lang.t('InstanSeg outlines nuclei and cells separately, so some cells end up without a nucleus: cut above or below it, weak DAPI, or debris. Untick to keep them, and treat every sample the same way.')))
+        cbNeedNucleus.disableProperty().bind(cbNucleusOnly.selectedProperty())
 
         // InstanSeg colours every cell differently by default. Colour in QuPath
         // normally means classification, so freshly segmented cells arriving in
@@ -238,6 +245,8 @@ class InstanSegPanel {
             InferenceDevice device = comboDevice.getValue()
             boolean measure = cbMeasure.isSelected()
             boolean nucleusOnly = cbNucleusOnly.isSelected()
+            boolean needNucleus = cbNeedNucleus.isSelected()
+            def before = new HashSet<PathObject>(hierarchy.getDetectionObjects())
             boolean randomColors = cbRandomColors.isSelected()
             int tileDims = spinTile.getValue()
             int nThreads = spinThreads.getValue()
@@ -312,6 +321,21 @@ class InstanSegPanel {
 
                     int failed = results.nTilesFailed()
                     int found = results.nObjectsDetected()
+                    if (!nucleusOnly && found > 0) {
+                        def cells = NucleusFilter.newCells(targets, before)
+                        def bare = NucleusFilter.withoutNucleus(cells)
+                        String percent = String.format(Locale.ROOT, '%.1f%%', 100d * bare.size() / Math.max(cells.size(), 1))
+                        if (!bare.isEmpty() && bare.size() == cells.size()) {
+                            // Usually a nuclei-only model: one outline per object, no pairs to check
+                            say(Lang.t('  No object has a separate nucleus outline, as with a nuclei-only model, so nothing was removed'))
+                        } else if (!bare.isEmpty() && needNucleus) {
+                            NucleusFilter.drop(bare)
+                            found -= bare.size()
+                            say(Lang.t('  Removed %s of %s cells that have no nucleus (%s)', bare.size(), cells.size(), percent))
+                        } else if (!bare.isEmpty()) {
+                            say(Lang.t('  %s of %s cells have no nucleus (%s) and were kept', bare.size(), cells.size(), percent))
+                        }
+                    }
                     // The bundled core can return zero tiles on a model-load exception.
                     if (device == InferenceDevice.MPS && results.nTilesProcessed() <= failed)
                         throw new IllegalStateException(Lang.t('InstanSeg did not complete any tiles on Apple MPS. See the QuPath log for details.'))
@@ -392,7 +416,7 @@ class InstanSegPanel {
                         ? Lang.t('Brightfield image: the Brightfield model was selected. Segments the selected annotations, or the whole image when none is selected.')
                         : Lang.t('Segments the selected annotations, or the whole image when none is selected.')),
                 grid,
-                cbNucleusOnly, cbMeasure, cbRandomColors,
+                cbNucleusOnly, cbNeedNucleus, cbMeasure, cbRandomColors,
                 labelDevice,
                 new Separator(),
                 btnRun,

@@ -294,6 +294,7 @@ class Zh {
         'Key': '项目',
         'Value': '数值',
         '%s cells': '%s 细胞',
+        '%s (%s; %s of cells with a value)': '%s（%s；占有测量值的 %s）',
         '%s of scope': '占范围 %s',
         '%s of parent': '占上级 %s',
         '%s classes': '%s 个分类',
@@ -2129,6 +2130,7 @@ class PhenotypeViewerPanel {
                 def work = {
                     try {
                         int[] above = new int[thresholds.size()]
+                        int[] valued = new int[thresholds.size()]
                         int seen = 0
                         for (PathObject c : cells) {
                             // Give up as soon as a newer request has taken over
@@ -2136,13 +2138,20 @@ class PhenotypeViewerPanel {
                             def ml = c.getMeasurementList()
                             for (int i = 0; i < above.length; i++) {
                                 double v = ml.getOrDefault(thresholds[i][1] as String, Double.NaN)
+                                if (!Double.isNaN(v)) valued[i]++
                                 if (AxisMath.isPositive(v, thresholds[i][2] as double)) above[i]++
                             }
                         }
                         def rows = new ArrayList<List>(head)
-                        for (int i = 0; i < above.length; i++)
+                        for (int i = 0; i < above.length; i++) {
+                            // Cells without a value, such as one with no nucleus for a nuclear
+                            // marker, lower the share; give the other one where it differs.
+                            String ofAll = share(above[i], cells.size())
+                            String ofValued = share(above[i], valued[i])
                             rows.add([tr('%s cells', (thresholds[i][0] as String) + '+'),
-                                      num(above[i]) + ' (' + share(above[i], cells.size()) + ')'])
+                                      ofValued == ofAll || valued[i] == 0 ? num(above[i]) + ' (' + ofAll + ')'
+                                              : tr('%s (%s; %s of cells with a value)', num(above[i]), ofAll, ofValued)])
+                        }
                         Platform.runLater {
                             if (statsGeneration.get() != generation) return
                             statsTable.setItems(FXCollections.observableArrayList(rows))

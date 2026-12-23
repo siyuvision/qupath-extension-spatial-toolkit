@@ -126,6 +126,13 @@ class Lang {
             'Inference device': '推理设备',
             'Measure intensities after segmenting': '分割后测量强度',
             'Nuclei only (no cell boundaries)': '仅细胞核（不生成细胞边界）',
+            'Keep only cells with a nucleus': '只保留有细胞核的细胞',
+            'InstanSeg outlines nuclei and cells separately, so some cells end up without a nucleus: cut above or below it, weak DAPI, or debris. Untick to keep them, and treat every sample the same way.':
+                    'InstanSeg 分别勾画细胞核和细胞，所以有些细胞没有配到细胞核：切片没切到核、DAPI 太弱，或是碎片。取消勾选可保留它们；所有样本请用同一种设置。',
+            '  No object has a separate nucleus outline, as with a nuclei-only model, so nothing was removed':
+                    '  所有对象都没有单独的细胞核轮廓（只有细胞核的模型就是这样），没有去除任何对象',
+            '  Removed %s of %s cells that have no nucleus (%s)': '  已去掉没有细胞核的细胞 %s 个，共 %s 个（%s）',
+            '  %s of %s cells have no nucleus (%s) and were kept': '  有 %s 个细胞没有细胞核，共 %s 个（%s），已保留',
             'Random colour per cell (only to tell neighbours apart, not a classification)':
                     '每个细胞随机颜色（只为看清相邻细胞，不代表分类）',
             'Inference device: checking…': '推理设备：检测中…',

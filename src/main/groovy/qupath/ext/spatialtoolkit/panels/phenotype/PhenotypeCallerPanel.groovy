@@ -154,7 +154,8 @@ class Zh {
         'No values found for %s': '%s 没有任何数值',
         'Intensity (log scale)': '强度（对数坐标）',
         'threshold = %.4f  (drag me)': '阈值 = %.4f（可拖动）',
-        '%s   n=%s   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %s (%s)': '%s   n=%s   最小 %.4f   中位数 %.4f   p99 %.4f   最大 %.4f   阳性 %s（%s）',
+        '%s   %s of %s cells have a value   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %s (%s of all cells, %s of those with a value)': '%s   有测量值 %s / 共 %s 个细胞   最小 %.4f   中位数 %.4f   p99 %.4f   最大 %.4f   阳性 %s（占全部细胞 %s，占有测量值的 %s）',
+        '%s  (%s cells with a value)': '%s（%s 个有测量值）',
         'Otsu could not find a split for this marker.': 'Otsu 无法为这个 marker 找到分割点。',
         'Enter a number for the threshold.': '阈值请输入一个数字。',
         '%s has no %s measurement.\n\nMeasure that compartment first — the Cellpose Bridge does it when\nthe cytoplasm expansion is greater than 0.': '%s 没有“%s”的测量值。\n\n请先测量该区室：Cellpose 桥接 在细胞质扩展\n大于 0 时会测量它。',
@@ -1080,6 +1081,19 @@ class PhenotypeCallerPanel {
                 state.save?.call()
             }
 
+            // Cells without a value, such as one with no nucleus for a nuclear marker, are
+            // never positive but do count in the table's %, so both shares are given.
+            def writeStatus = { MarkerRow row ->
+                def s = state.histStats
+                if (row == null || s == null)
+                    return
+                labelStatus.setText(tr(
+                        '%s   %s of %s cells have a value   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %s (%s of all cells, %s of those with a value)',
+                        row.getMarker(), s.n, detections.size(), s.min, s.median, s.p99, s.max,
+                        row.getPositive(), row.getPercent(),
+                        String.format('%.1f%%', 100.0 * row.getPositive() / Math.max(s.n as int, 1))))
+            }
+
             def drawChart = { MarkerRow row ->
                 chart.getData().clear()
                 state.thresholdSeries = null
@@ -1093,7 +1107,7 @@ class PhenotypeCallerPanel {
                 boolean log = cbLog2.isSelected()
                 def hist = Gate.histogram(vals, log, 128)
                 def s = new XYChart.Series<Number, Number>()
-                s.setName("${row.getMarker()}  (n=${vals.size()})")
+                s.setName(tr('%s  (%s cells with a value)', row.getMarker(), vals.size()))
                 hist.each { h -> s.getData().add(new XYChart.Data<Number, Number>((Number) h[0], (Number) h[1])) }
                 chart.getData().add(s)
                 xAxis.setLabel(log ? tr('Intensity (log scale)') : tr('Intensity'))
@@ -1118,21 +1132,7 @@ class PhenotypeCallerPanel {
                         p99   : sorted[(int) Math.min(sorted.size() - 1, sorted.size() * 0.99)],
                         max   : sorted[-1]
                 ]
-                labelStatus.setText(tr(
-                        '%s   n=%s   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %s (%s)',
-                        row.getMarker(), state.histStats.n, state.histStats.min, state.histStats.median,
-                        state.histStats.p99, state.histStats.max,
-                        row.getPositive(), row.getPercent()))
-            }
-
-            def writeStatus = { MarkerRow row ->
-                def s = state.histStats
-                if (row == null || s == null)
-                    return
-                labelStatus.setText(tr(
-                        '%s   n=%s   min %.4f   median %.4f   p99 %.4f   max %.4f   positive %s (%s)',
-                        row.getMarker(), s.n, s.min, s.median, s.p99, s.max,
-                        row.getPositive(), row.getPercent()))
+                writeStatus(row)
             }
 
             def moveThresholdLine = { double t ->

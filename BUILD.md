@@ -131,6 +131,10 @@ CellViT++ 的 GeoJSON 结构见其源码 `cellvit/config/templates.py` 与 `infe
 
 不要直接写 `v > t`：Groovy 用 `compareTo` 比较 double，NaN 比任何数都大，没有测量值的细胞会被算成阳性（0.5.8 及以前的群体统计就是这样错的）。
 
+### 无核细胞过滤回归
+
+运行 `tools/nucleus_filter_smoke.groovy`，classpath 同上。荧光模型的后处理 `resolve_cell_and_nucleus_boundaries` 默认 `allow_unnucleated_cells=True`，会留下没有配到细胞核的细胞；面板在分割后用 `NucleusFilter` 去掉它们。所有对象都没有细胞核时（只有细胞核的模型）不过滤，否则会删光。
+
 ### InstanSeg 推理设备回归
 
 运行 `tools/instanseg_device_smoke.groovy`，classpath 放入 QuPath 0.7.0 的 `app/*` 和本次构建的 JAR。脚本在无原生 PyTorch 的情况下检查 MPS、CUDA 和 CPU 的探测分支。Apple Silicon 实测步骤见 [验证记录](RELEASE_VALIDATION.md#apple-silicon-真机待验证)。
